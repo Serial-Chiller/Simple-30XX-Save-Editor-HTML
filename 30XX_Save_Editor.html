@@ -1,0 +1,1792 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Simple 30XX Save Editor</title>
+<style>
+  :root {
+    --bg: #14161c; --panel: #1d2029; --border: #2e3240; --text: #e6e8ee; --muted: #9aa0b0;
+    --accent: #4fa3ff; --accent-2: #2f7fd6; --ok: #4cc38a; --err: #ff6b6b; --warn: #f0b429;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex; justify-content: center; padding: 24px 12px;
+  }
+  main { width: 100%; max-width: 960px; }
+  h1 { font-size: 1.35rem; margin: 0 0 4px; }
+  .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  .lang { display: flex; align-items: center; gap: 6px; margin: 2px 0 0; font-size: 1rem; }
+  .lang select { width: auto; padding: 4px 8px; font-size: .85rem; }
+  .sub { color: var(--muted); font-size: .88rem; margin: 0 0 18px; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 14px; }
+  .panel h2 { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 12px; font-weight: 600; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  button {
+    font: inherit; border: 1px solid var(--accent-2); background: var(--accent-2); color: #fff;
+    padding: 8px 16px; border-radius: 7px; cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); }
+  button.secondary { background: transparent; color: var(--text); border-color: var(--border); }
+  button.secondary:hover:not(:disabled) { background: #262a36; border-color: var(--muted); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  #drop {
+    border: 2px dashed var(--border); border-radius: 10px; padding: 18px; text-align: center;
+    color: var(--muted); font-size: .9rem; transition: border-color .15s, background .15s;
+  }
+  #drop.over { border-color: var(--accent); background: rgba(79,163,255,.07); color: var(--text); }
+  #fileInfo { font-size: .88rem; color: var(--muted); margin-top: 10px; word-break: break-all; }
+  #fileInfo b { color: var(--text); font-weight: 600; }
+  .grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+  /* Load panel: buttons and drop zone in one row (wraps when there is no room) */
+  .load-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: stretch; }
+  .load-row #drop { flex: 1 1 260px; padding: 10px 14px; display: flex; align-items: center; justify-content: center; }
+  /* Editor: two columns on wide windows */
+  .layout {
+    display: grid; gap: 14px; align-items: start;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    grid-template-rows: auto 1fr;
+    grid-template-areas: "values items" "save items";
+  }
+  .layout .panel { margin-bottom: 0; }
+  .area-values { grid-area: values; }
+  .area-items { grid-area: items; align-self: stretch; }
+  .area-save { grid-area: save; }
+  /* Narrow windows: one column, in the order values, shop items, save */
+  @media (max-width: 800px) {
+    .layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "values" "items" "save"; }
+    .area-values .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  label { display: block; font-size: .85rem; color: var(--muted); margin-bottom: 4px; }
+  input, select {
+    font: inherit; width: 100%; padding: 7px 9px; border-radius: 6px;
+    border: 1px solid var(--border); background: #12141a; color: var(--text);
+  }
+  /* Focus ring sits outside the border, so a "modified" (yellow) or invalid (red) border stays visible while focused */
+  input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  input.invalid { border-color: var(--err); outline-color: var(--err); }
+  .item { display: grid; grid-template-columns: 1fr 92px; gap: 8px; margin-bottom: 12px; }
+  .item:last-child { margin-bottom: 0; }
+  .item label { grid-column: 1 / -1; margin-bottom: 0; }
+  .changed > input, .changed .combo-input { border-color: var(--warn); }
+  /* Shop item picker: searchable field with its own dropdown list */
+  .combo { position: relative; }
+  .combo::after {
+    content: "\25BE"; position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+    color: var(--muted); pointer-events: none;
+  }
+  .combo-input { padding-right: 28px; text-overflow: ellipsis; }
+  .combo-list {
+    position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 20;
+    max-height: 380px; overflow-y: auto; margin: 0; padding: 4px; list-style: none;
+    background: #12141a; border: 1px solid var(--border); border-radius: 6px;
+    box-shadow: 0 10px 28px rgba(0,0,0,.55);
+  }
+  .combo-list.up { top: auto; bottom: calc(100% + 4px); }
+  .combo-list li { padding: 5px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .combo-list li:hover { background: #262a36; }
+  .combo-list li.active { background: var(--accent-2); color: #fff; }
+  .combo-list li[aria-selected="true"] { font-weight: 600; }
+  .combo-list li.empty { color: var(--muted); cursor: default; background: none; }
+  .combo-list mark { background: rgba(240,180,41,.35); color: inherit; border-radius: 2px; }
+  .changed > label::after { content: " \2022  " var(--t-modified, "modified"); color: var(--warn); font-size: .78rem; }
+  .panel-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .panel-head h2 { margin: 0; }
+  .sort { display: flex; align-items: center; gap: 6px; font-size: .82rem; color: var(--muted); }
+  .sort select { width: auto; padding: 3px 6px; font-size: .82rem; }
+  fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+  fieldset:disabled { opacity: .5; }
+  #status { font-size: .9rem; min-height: 1.3em; margin-top: 10px; }
+  #status.ok { color: var(--ok); } #status.err { color: var(--err); } #status.warn { color: var(--warn); }
+  /* Messages about loading, shown right below the "Load save file" section */
+  #loadStatus { font-size: .9rem; margin: -4px 0 14px; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--border); }
+  #loadStatus:empty { display: none; }
+  #loadStatus.ok { color: var(--ok); border-color: rgba(76,195,138,.45); background: rgba(76,195,138,.08); }
+  #loadStatus.warn { color: var(--warn); border-color: rgba(240,180,41,.45); background: rgba(240,180,41,.08); }
+  #loadStatus.err { color: var(--err); border-color: rgba(255,107,107,.5); background: rgba(255,107,107,.08); }
+  #loadStatus p { margin: 0; }
+  #loadStatus p + p { margin-top: 6px; }
+  .hint { font-size: .8rem; color: var(--muted); margin: 10px 0 0; }
+  code { background: #12141a; padding: 1px 5px; border-radius: 4px; font-size: .85em; }
+  #fileInput { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <header class="top">
+    <div>
+      <h1>Simple 30XX Save Editor</h1>
+      <p class="sub" data-i18n="tagline"></p>
+    </div>
+    <label class="lang"><span aria-hidden="true">&#127760;</span><select id="langSel"></select></label>
+  </header>
+
+  <section class="panel">
+    <h2 data-i18n="step1"></h2>
+    <div class="load-row">
+      <div class="row">
+        <button id="openBtn" type="button" data-i18n="openBtn"></button>
+        <button id="backupBtn" type="button" class="secondary" disabled data-i18n="backupBtn"></button>
+      </div>
+      <div id="drop"></div>
+    </div>
+    <input id="fileInput" type="file" accept=".sav">
+    <div id="fileInfo"></div>
+  </section>
+  <div id="loadStatus" role="status" aria-live="polite"></div>
+
+  <fieldset id="editor" disabled>
+   <!-- Wide windows: values + save on the left, shop items on the right. Narrow: one column. -->
+   <div class="layout">
+    <section class="panel area-values">
+      <h2 data-i18n="step2"></h2>
+      <div class="grid">
+        <div>
+          <label for="memoria" id="memoriaLabel"></label>
+          <input id="memoria" type="number" min="0" max="2147483647" step="1" inputmode="numeric">
+        </div>
+        <div>
+          <label for="shards" id="shardsLabel"></label>
+          <input id="shards" type="number" min="0" max="2147483647" step="1" inputmode="numeric">
+        </div>
+        <div>
+          <label for="ec" data-i18n="ec"></label>
+          <input id="ec" type="number" min="0" max="255" step="1" inputmode="numeric">
+        </div>
+      </div>
+    </section>
+
+    <section class="panel area-items">
+      <div class="panel-head">
+        <h2 data-i18n="shopItems"></h2>
+        <label class="sort"><span data-i18n="sortBy"></span>
+          <select id="sortBy">
+            <option value="name" data-i18n="sortName"></option>
+            <option value="id" data-i18n="sortId"></option>
+          </select>
+        </label>
+      </div>
+      <div id="items"></div>
+      <p class="hint" data-i18n="shopHint"></p>
+    </section>
+
+    <div class="area-save">
+      <section class="panel">
+        <h2 data-i18n="step3"></h2>
+        <div class="row">
+          <button id="saveBtn" type="button" data-i18n="saveBtn"></button>
+          <button id="resetBtn" type="button" class="secondary" data-i18n="resetBtn"></button>
+        </div>
+        <p class="hint" id="saveHint"></p>
+      </section>
+      <div id="status" role="status" aria-live="polite"></div>
+    </div>
+   </div>
+  </fieldset>
+</main>
+
+<script>
+"use strict";
+
+// ---- Save-file layout (same offsets as the C# version) ----
+const OFF_MEMORIA = 0x004;   // int32, big-endian
+const OFF_SHARDS  = 0x00C;   // int32, big-endian
+const OFF_ITEMS   = 0x9A3;   // 5 shop items, uint16 big-endian, stride 3 bytes
+const ITEM_STRIDE = 3;
+const ITEM_COUNT  = 5;
+const OFF_EC      = 0x9B2;   // uint8
+const MIN_SIZE    = OFF_EC + 1;
+const INT32_MAX   = 2147483647;
+const DEFAULT_NAME = "30XXv002.sav";
+const SAVE_FOLDER  = "Documents\\30XX\\";
+const MEMORIA_ITEM_ID = 7;   // the "Memoria" and "Titan Shards" labels use these items' (official) names
+const SHARDS_ITEM_ID  = 853;
+
+// ---- Item names in all languages ----
+// Generated from the game's c.bin: item IDs from the C# version, names matched by their English name.
+const LANGUAGES = [["en", "English"], ["es", "Español"], ["fr", "Français"], ["de", "Deutsch"], ["pt", "Português"], ["it", "Italiano"], ["ru", "Русский"], ["zh-Hans", "简体中文"], ["ja", "日本語"], ["ko", "한국어"], ["zh-Hant", "繁體中文"]];
+// [id, English, then one name per language above; "" = same as English]
+const ITEM_LIST = [
+[1,"Small Health","Vida pequeña","Un peu de santé","Kleine Lebenspunkte","Vida pequena","Pochi PV","Малая доза здоровья","微量治疗","小ライフ","소형 생명력","微量治療"],
+[2,"Large Health","Vida grande","Beaucoup de santé","Große Lebenspunkte","Vida grande","Molti PV","Большая доза здоровья","大量治疗","大ライフ","대형 생명력","大量治療"],
+[3,"Small Energy","Energía pequeña","Un peu d’énergie","Kleine Energie","Energia pequena","Poca energia","Малая доза энергии","微量充能","小エネルギー","소형 에너지","微量充能"],
+[4,"Large Energy","Energía grande","Beaucoup d’énergie","Große Energie","Energia grande","Molta energia","Большая доза энергии","大量充能","大エネルギー","대형 에너지","大量充能"],
+[5,"Small Nuts","Tuercas pequeñas","Un peu de boulons","Kleine Muttern","Porca pequena","Dadi piccoli","Болтики","小螺钉","小ナット","소형 너트","小螺釘"],
+[6,"Large Nuts","Tuercas grandes","Beaucoup de boulons","Große Muttern","Porca grande","Dadi grandi","Большие болты","大型螺钉","大ナット","대형 너트","大型螺釘"],
+[7,"Memoria","","Mémoria","","Memória","","Воспоминания","记忆方块","メモリア","메모리아","記憶方塊"],
+[8,"Shiny Token","Ficha brillante","Jeton brillant","Glänzender Token","Ficha Brilhante","Gettone luccicante","Блестящий жетон","闪亮代币","光るトークン","반짝이는 토큰","閃亮代幣"],
+[14,"N-Buster","Cañón N","Canon-N","N-Wumme","Canhão N","","Н-пушка","N型枪","Nバスター","N-버스터","N型槍"],
+[15,"Star Beam","Rayo estelar","Rayon stellaire","Sternschuss","Disparo Estrela","Raggio stellare","Звездный луч","星形光束","スター・ビーム","별 광선","星形光束"],
+[16,"The Forkalator","Tiro tridente","Fourchalateur","Der Forkalator","O Garfador","Raggio triangolare","Вилкалатор","三角飞散炮","フォーカレイター","포크레이터","三角飛散炮"],
+[17,"Wave Beam","Rayo ondulante","Rayon à ondes","","Disparo Onda","Raggio onda","Волновой луч","波浪光束","ウェーブビーム","파동 광선","波浪光束"],
+[18,"Scatterblast","Disparo disperso","Déchiqueteur à particules","Streuschuss","Disparo Disperso","Colpo multiplo","Рассеянный взрыв","离子散弹炮","スキャッターブラスト","폭발산탄","離子散射炮"],
+[19,"Arc Beam","Rayo arqueado","Faisceau en arc","Lichtbogen","Disparo em Arco","Fascio ad arco","Ароный луч","弧形光束","アークビーム","포물선 빔","弧形光束"],
+[20,"Seeker Beam","Raio buscador","Faisceau chercheur","Sucher-Strahl","Disparo Teleguiado","Raggio cercatore","Ищущий луч","搜寻光束","シーカービーム","시커 빔","搜尋光束"],
+[21,"Frost Beam","Rayo escarcha","Faisceau de givre","Froststrahl","Disparo Gélido","Fascio di gelo","Морозный луч","冰霜光束","霜ビーム","서리 빔","冰霜光束"],
+[22,"Overcharge Beam","Raio de sobrecarga","Faisceau de surcharge","Überladungs-Strahl","Disparo Supercarregado","Raggio sovraccarico","Перегруженный луч","过载光束","オーバーチャージビーム","오버차지 빔","超載光束"],
+[23,"Retrobeam","Retrorrayo","Faisceau retourné","Retrostrahl","Retrodisparo","Retrofascio","Ретролуч","回程光束","レトロビーム","레트로빔","回程光束"],
+[24,"Vertibeam","Vertirrayo","Faisceau vertical","Vertikalstrahl","Vertisparo","Fascio reverso","Вертикальный луч","垂直光束","垂直ビーム","버티빔","垂直光束"],
+[25,"Slow Beam PH","Rayo lento","Faisceau lent","Langsamer Strahl","Disparo Lento","Fascio lento","Медленный луч","慢速光束","スロービーム","느린 빔","慢速光束"],
+[26,"Toy Beam","Rayo basura","Faisceau inutile","Schrottstrahl","Disparo de Brinquedo","Fascio vano","Отстойный луч","废物光束","トイビーム","빈약한 빔","廢物光束"],
+[30,"A-Saber","Sable A","Sabre-A","A-Säbel","Sabre A","","А-сабля","A型剑刃","Aセイバー","A-세이버","A型劍刃"],
+[32,"Rippling Axe","Hacha vibrante","Hache ondulante","Kräuselaxt","Machado de Ondas","Ascia vibrante","Изогнутый топор","涟漪斧","リップリング・アックス","파문 도끼","漣漪斧"],
+[33,"Laurent","","","","","","Лоран","剑姬劳伦特","ローラン","로랑","劍姬勞倫特"],
+[34,"Spinning Glaive","Guja giratoria","Vouge tournoyante","Drehende Gleve","Gládio Giratório","Falce rotante","Крутящийся меч","螺旋飞刃","スピニング・グレイヴ","회전 글레이브","螺旋飛刃"],
+[35,"Tonbokiri","","","","","","Тонбокири","蜻蛉切","トンボキリ","톤보키리","蜻蛉切"],
+[36,"Lucavi","","","","","","Лукави","异刃","ルカヴィ","루카비","異刃"],
+[37,"Lara","","","","","","Лара","破坏巨锤","ララ","라라","破壞巨錘"],
+[38,"Grandmaster","Gran maestro","Grand Maître","Großmeister","Grão-mestre","Gran Maestro","Гроссмейстер","大师之力","グランドマスター","그랜드 마스터","大師之力"],
+[39,"Thanatos","","","","Tanatos","","Танатос","塔纳托斯","タナトス","타나토스","塔納托斯"],
+[40,"Edgewall","","Bordure","","Murogume","","Край стены","边缘之墙","エッジウォール","엣지월","邊緣之牆"],
+[41,"Dawnbind","","Lien de l'aube","","Alvoratar","","Изгиб рассвета","黎明之鞭","ドーンバインド","던바인드","黎明之鞭"],
+[42,"J-Cutter","Cortadora J","","J-Schneider","Cortador J","Lama J","Джи-резак","J-剑刃","Jカッター","J-커터","J-劍刃"],
+[49,"Unstoppable Force","Fuerza imparable","Force Imparable","Unaufhaltsame Kraft","Força Incontrolável","Forza Irrefrenabile","Непрерывная сила","无敌之力","アンストッパブル・フォース","막을 수 없는 힘","無敵之力"],
+[50,"Volt Edge","Límite de voltios","Avantage Éclair","Voltschneide","Limite de volt","Limitare del Volt","Вольтовый край","伏特边缘","ヴォルト・エッジ","볼트 엣지","伏特邊緣"],
+[51,"Vega","","Véga","","","","Вега","维加","ベガ","베가","維加"],
+[52,"Peacebringer","Portador de paz","Porteur de la Paix","Friedensstifter","Pacificador","Portatore della Pace","Миротворец","和平使者","ピースブリンガー","평안의 힘","和平使者"],
+[53,"Gemini","Géminis","Gémeaux","Zwilling","Gêmeos","","Близнецы","双子星","ジェミニ","쌍둥이자리","雙子星"],
+[54,"Rapture","Rapto","Extase","Verzückung","Arrebatamento","Estasi","Упоение","狂喜","ラプチャー","환희","狂喜"],
+[72,"V-Shooter","Disparador en V","Tireur-V","","Canhão V","Raggio V","В-пушка","V射手","Vシューター","V-슈터","V射手"],
+[106,"Plasma Beam","Rayo de plasma","Faisceau de plasma","Plasma-Strahl","Disparo de Plasma","Raggio plasma","Плазменный луч","离子光束","プラズマビーム","플라즈마 빔","離子光束"],
+[107,"Sage Beam","Raio de salvia","Faisceau de sagesse","Salbei-Strahl","Disparo do Sábio","Raggio salvia","Мудрый луч","贤者光束","セージビーム","세이지 빔","賢者光束"],
+[108,"Wall Beam","Raio de pared","Faisceau spécial mur","Wand-Strahl","Disparo de Parede","Raggio muro","Стенной луч","壁垒光束","ウォールビーム","월 빔","壁壘光束"],
+[109,"Plasma Beam","Rayo de plasma","Faisceau de plasma","Plasma-Strahl","Disparo de Plasma","Raggio plasma","Плазменный луч","离子光束","プラズマビーム","플라즈마 빔","離子光束"],
+[110,"Sage Beam","Raio de salvia","Faisceau de sagesse","Salbei-Strahl","Disparo do Sábio","Raggio salvia","Мудрый луч","贤者光束","セージビーム","세이지 빔","賢者光束"],
+[111,"Wall Beam","Raio de pared","Faisceau spécial mur","Wand-Strahl","Disparo de Parede","Raggio muro","Стенной луч","壁垒光束","ウォールビーム","월 빔","壁壘光束"],
+[112,"Chonk Beam","Raio grueso","Faisceau massif","Chonk-Strahl","Disparo Gordo","Raggio enorme","Толстый луч","扼流光束","チョンクビーム","총크 빔","扼流光束"],
+[113,"Retrofork","Bifurcación retro","Fourche rétro","Retro-Gabel","Retrogarfo","Raggio forcella posteriore","Ретровилка","逆向Y型光束","レトロフォーク","레트로포크","逆向Y型光束"],
+[114,"Bouncy Beam","Raio de rebote","Faisceau rebondissant","Aufprall-Strahl","Disparo Ricochete","Raggio rimbalzante","Прыгучий луч","弹性光束","バウンシービーム","바운시 빔","彈性光束"],
+[115,"Verity Beam","Raio de verdad","Faisceau de la vérité","Wahrheits-Strahl","Disparo de Verdade","Raggio verità","Справедливый луч","真理光束","べリティービーム","베리티 빔","真理光束"],
+[116,"Spiral Beam","Raio en espiral","Faisceau en spirale","Spiral-Strahl","Disparo Espiral","Raggio spirale","Спиралевидный луч","螺旋光束","スパイラルビーム","스파이럴 빔","螺旋光束"],
+[117,"Aim Beam","Raio de apunte","Faisceau d'objectif","Ziel-Strahl","Disparo de Mira","Raggio obiettivo","Нацеленный луч","瞄准光束","エイムビーム","에임 빔","瞄準光束"],
+[118,"Rocket Beam","Raio de cohete","Faisceau fusée","Raketen-Strahl","Disparo Foguete","Raggio razzo","Ракетный луч","火箭光束","ロケットビーム","로켓 빔","火箭光束"],
+[119,"Sniper Beam","Raio de francotirador","Faisceau sniper","Scharfschützen-Strahl","Disparo Franco-atirador","Raggio cecchino","Снайперский луч","狙击光束","スナイパービーム","스나이퍼 빔","狙擊光束"],
+[121,"Juice Beam","Raio de jugo","Faisceau de jus","Saft-Strahl","Disparo de Suco","Raggio succo","Сочный луч","充能光束","ジュースビーム","쥬스 빔","充能光束"],
+[122,"Chaos Beam","Raio del caos","Faisceau de chaos","Chaos-Strahl","Disparo Caótico","Raggio caos","Хаотичный луч","混沌光束","カオスビーム","카오스 빔","混沌光束"],
+[150,"Vera","","","","","","Пулемет","维拉加特林","ヴェラ","베라","維拉加特林"],
+[151,"Zen Mortar","Mortero de Zen","Mortier Zen","Zen-Mörser","Morteiro de Zen","Mortaio di Zen","Миномет Дзен","禅宗榴弹","ゼンモーター","젠 박격포","禪宗榴彈"],
+[152,"Boomerang Blade","Cuchilla búmeran","Lame boomerang","Klingenbumberang","Lâmina Bumerangue","Lama boomerang","Сюрикен","回旋镖","ブーメラン・ブレード","부메랑 칼날","迴旋鏢"],
+[153,"Dixie Twist","","","","","","","","","",""],
+[154,"Shadespur","Espuela sombría","Cristal d’ombres","Schattensporn","Impulso Sombrio","Sperone violaceo","Теневая пушка","暗影之刺","シェイドスパー","그림자 박차","暗影之刺"],
+[156,"Crushing Void","Vacío aplastante","Néant écrasant","Vernichtende Leere","Vazio Esmagador","Vuoto devastante","Разрушающая пустота","幻灭","クラッシングボイド","참담한 공허","幻滅"],
+[157,"Transposer","","","","Transpositor","","","","","",""],
+[158,"Flameshield","Escudo flamígero","Bouclier ardent","Flammenschild","Escudo Flamejante","Scudo fiammeggiante","Огненный щит","火焰盾牌","フレイムシールド","불길 보호막","火焰盾牌"],
+[159,"Splinterfrost","Astillas gélidas","Échardoglace","Splitterfrost","Espinhos de Gelo","Schegge di ghiaccio","Ледяные осколки","分裂霜花","スプリンターフロスト","서리 조각","分裂霜花"],
+[160,"Negation Pulse","Pulso anulador","Impulsion de négation","Negationspuls","Pulso de Negação","Impulso di negazione","Пульс отрицания","负压脉冲","ネゲーションパルス","반대 맥박","負壓脈衝"],
+[161,"Wildfire","Conflagración","Feu-follet","Flächenbrand","Fogo Selvagem","Fiamma selvaggia","Горючая смесь","野火","ワイルドファイア","들불","野火"],
+[162,"Blastjump","Explosalto","Explossaut","Sprengsprung","Salto Explosivo","Balzo esplosivo","Взрывной прыжок","爆炸跳","ブラストジャンプ","블래스트점프","爆炸跳"],
+[163,"Seeking Striker","Misil teledirigido","Tête chercheuse","Such-Striker","Atacante Teleguiado","Incursore a ricerca automatica","Самонаводящийся удар","追踪打击者","シーキングストライカー","추적 스트라이커","追蹤打擊者"],
+[165,"Protorifle","Protorrifle","Proto-fusil","Protogewehr","","Protofucile","Проторужье","原始步枪","プロトライフル","프로토라이플","原始步槍"],
+[169,"Transmutation","","","","Transmutação","Trasmutazione","","转变","トランスミューテーション","","轉變"],
+[176,"Rending Whirl","Remolino rasgador","Tornade tranchante","Zerschneidender Wirbel","Redemoinho Dilacerante","Turbinio tagliente","Раздирающий вихрь","旋风之柱","レンディングワール","찢기는 소용돌이","旋風之柱"],
+[177,"Crystal Wave","Ola de cristal","Vague de cristal","Kristallwelle","Onda de Cristal","Raggio cristallizzante","Хрустальная волна","水晶脉冲","クリスタルウェーブ","크리스탈 웨이브","水晶脈衝"],
+[178,"Aiming Gear","Engranaje arrojadizo","Équipement de visée","Zielvorrichtung","Engrenagem de Mira","Ingranaggio Direzionale","Механизм прицеливания","瞄准齿轮","エイミングギア","조준 장치","瞄準齒輪"],
+[179,"Jagged Bolt","Rayo irregular","Éclair dentelé","Gezackter Blitz","Raio Irregular","Fulmine frastagliato","Зазубренная молния","追踪闪电","ジャグボルト","재기드 볼트","追蹤閃電"],
+[180,"Autodrone","Autodrón","","Automatikdrohne","","","Автодрон","自动无人机","オートドローン","오토드론","自動無人機"],
+[183,"Unleash Blade","Sacar cuchilla","Lame déchaînée","Klinge ziehen","Soltar Lâmina","Lama sguainata","Высвободить клинок","武技释放","アンリッシュブレード","언리시 블레이드","武技釋放"],
+[184,"Zen Ascent","Ascendente de Zen","Ascension Zen","Aufstieg des Zen","Ascensão Zen","Ascesa di Zen","Подъем Дзен","禅宗烈焰","ゼンアセント","젠 어센트","禪宗烈焰"],
+[185,"Echo Shell","Armazón de eco","Coquille d'Écho","Echo-Panzer","Ecoconcha","Eco di conchiglia","Эхо-оболочка","回声护罩","エコーシェル","에코 셸","回聲護罩"],
+[186,"Dolomite Link","Enlace dolomítico","Lien Dolomite","Dolomitenpeitsche","Vínculo de Dolomita","Frusta di dolomite","Доломитовое звено","云石锁链","ドロマイトリンク","돌로마이트 링크","雲石鎖鏈"],
+[187,"Raijin Call","Llamada a Raijin","Appel de Raijin","Raijin-Beschwörung","Chamado de Raijin","Richiamo del Raijin","Призыв Райджина","召唤雷神","雷神召喚","라이진 소환","召喚雷神"],
+[188,"Osafune","","","","","","Осафьюн","虚影袭击","オサフネ","오사후네","虛影襲擊"],
+[189,"Void Double","Doble vacío","Double Vide","Doppelte Leere","Vazio Duplo","Raddoppio del vuoto","Пустая копия","双重虚影","ボイドダブル","보이드 더블","雙重虛影"],
+[190,"Ryuusei","","Étoile Filante","","","","Рюсей","流星一击","流星","류세이","流星一擊"],
+[191,"Leviathan","Leviatán","Léviathan","","Leviatã","Leviatano","Левиафан","利维亚桑","リヴァイアサン","레비아탄","利維亞桑"],
+[196,"The cooler Crushing Void","","","","","","","","","",""],
+[333,"Sealing Record Key","","Clé d'enregistrement des scellés","","Chave de Registro Selada","","","密封记录","シーリングレコードキー","","密封記錄"],
+[334,"Essence of a Sealed Hero","","Essence du héros scellé","","Essência da Heroína Selada","","","封印英雄的内核","封印されたヒーローのエッセンス","","封印英雄的内核"],
+[348,"Imbued Chronovane","","Chronovane imprégné","","Cronovano Imbuído","","","灌注时钟","染み込んだクロノベイン","","灌注時鐘"],
+[362,"Coalesced Entropy","","Corruption coalescente","","Entropia Coaslecida","","","凝聚之熵","融合したエントロピー","","凝聚之熵"],
+[382,"Multiversal Map","","Carte multiverselle","","Mapa Multiversal","","","多元宇宙地图","マルチバーサルマップ","","多元宇宙地圖"],
+[383,"Blueprint: Reversal Device","","Plan : Dispositif d'inversion","","Planos: dispositivo de reversão","","","蓝图： 反转装置","設計図：リバーサルデバイス","","藍圖： 反轉裝置"],
+[384,"Memento of Harmony","","","","","","","","","",""],
+[385,"Memento of Devotion","","","","","","","","","",""],
+[386,"Causation Invalidator","","","","","","","","","",""],
+[387,"Cathedral Coordinate","","","","","","","","","",""],
+[388,"Compressed Chronopulse","","","","","","","","","",""],
+[400,"Plumber Hat","Gorra de fontanero","Chapeau de plombier","Klempnerhut","Capacete de Encanador","Cappello da idraulico","Каска сантехника","管道工帽","土管屋の帽子","배관공 모자","管道工帽"],
+[401,"Strongarm Band","Brazal fortalecedor","Bandeau de gros bras","Schlägerband","Faixa da Força","Fascia dell'intimidazione","Повязка на руку","强力腕带","ストロングアーム砲バンド","완력의 밴드","強力腕帶"],
+[402,"Speed Juicer","Exprimidor de velocidad","Énergisant rapide","Speed-Tuning","Bombador de Velocidade","Rinforzo veloce","Скоростная соковыжималка","充能速滑","スピードジューサー","속도 강화기","充能速滑"],
+[404,"Power Enhancer","Mejorador de poderes","Améliorateur de pouvoir","Kraftverstärker","Intensificador de Poder","Intensificatore di potere","Усилитель способностей","超能增强器","パワーエンハンサー","능력 증폭 장치","超能增強器"],
+[406,"Heart Container","Guardacorazón","Conteneur de cœur","Herzcontainter","Recipiente de Coração","Recipiente cuore","Контейнер с сердцами","心之容器","ハートコンテイナー","심장 그릇","心之容器"],
+[407,"Lander's Essence","Esencia de Azulino","Essence de l'atterrisseur","Landers Essenz","Essência de Lander","Essenza di Lander","Эссенция Лэндера","着陆核心","ランダーのエッセンス","랜더의 정수","著陸核心"],
+[408,"Potato Battery","Batería de patata","Batterie pomme de terre","Kartoffelbatterie","Pilha de Batata","Pila alla patata","Картофельная батарея","土豆电池","ポテトバッテリー","감자 전지","土豆電池"],
+[409,"Cerebral Nourishment Meal","Almuerzo cerebral","Déjeuner cerveau","Hirnfutter","Comida de Nutrição Cerebral","Cibo cerebrale","Обед для мозга","健脑食品","大脳栄養食","두뇌 급식","健腦食品"],
+[410,"Zephyr","Céfiro","Zéphyr","Zephir","Zéfiro","Zefiro","Зефир","轻风臂甲","そよ風","산들바람","輕風臂甲"],
+[413,"Forcemetal Shell","Caparazón metálico","Châssis métalforce","Wuchtmetall-Gehäuse","Proteção de Metal","Proiettile rinforzato","Стальная пуля","蛮力重壳","フォースメタルシェル","강화금속 외피","蠻力重殼"],
+[414,"XCALBER","","XCALIBUR","XKALIBUR","","","Экскалибур","斗牛头盔","Xカリバー","엑스칼버","鬥牛頭盔"],
+[415,"Glass Cannon","Cañón de cristal","Canon de verre","Glaskanone","Canhão de Vidro","Cannone di vetro","Стеклянная пушка","玻璃大炮","グラスキャノン","유리 대포","玻璃大炮"],
+[418,"Vitality Scavenger","Detector de vitalidad","Pilleur de vitalité","Lebensplünderer","Detector de Vitalidade","Cercatore di vitalità","Собиратель жизни","生命探测器","バイタリティー・スカベンジャー","활력 탐지기","生命探測器"],
+[419,"Energy Scavenger","Detector de energía","Pilleur d’énergie","Energieplünderer","Detector de Energia","Cercatore di energia","Собиратель энергии","能量探测器","エネルギー・スカベンジャー","에너지 탐지기","能量探測器"],
+[420,"Scrapmetal Scavenger","Detector de chatarra","Pilleur de ferraille","Schrottplünderer","Detector de Sucata","Cercatore di rottami","Собиратель металлолома","螺钉探测器","スクラップメタルスカベンジャー","고철 탐지기","螺釘探測器"],
+[421,"Seven Leaf Clover","Trébol de siete hojas","Trèfle à sept feuilles","Siebenblättriges Kleeblatt","Trevo de Sete Folhas","Quadrifoglio a sette petali","Клевер-семилистник","七叶草","七つ葉のクローバー","일곱 잎 클로버","七葉草"],
+[422,"Spillover Matrix","Matriz excedente","Matrice de débordement","Überlaufmatrix","Matriz de Sobras","Matrice di traboccamento","Избыточная матрица","满溢矩阵","スピルオーバー・マトリクス","잉여 매트릭스","滿溢矩陣"],
+[423,"Health Nut","Tuerca vital","Boulon de santé","Lebenspunktemutter","Porcas Saudáveis","Dado rinvigorente","Болт здоровья","生命螺钉","HPナット","생명력 너트","生命螺釘"],
+[424,"Charged Nuts","Tuercas cargadas","Boulons chargés","Geladene Muttern","Porcas Carregadas","Dadi carichi","Заряженные болты","充能螺钉","チャージナット","충전 너트","充能螺釘"],
+[428,"Nut Replicator","Multiplicador de tuercas","Réplicateur de boulons","Muttern-Replikator","Multiplicador de Porcas","Replicatore di dadi","Репликатор болтов","螺钉复制器","ナット複製機","너트 복제기","螺釘複製器"],
+[429,"Orbital Barrier","Barrera orbital","Barrière orbitale","Orbitalbarriere","Barreira Orbital","Barriera orbitale","Орбитальный барьер","轨道式壁垒","オービタルバリア","꼬마 로봇 O. 그라인더","軌道式壁壘"],
+[430,"Murderdrone","Dron asesino","Drone meurtrier","Mörderdrohne","Drone Assassino","Drone assassino","Дрон-убийца","杀手无人机","殺人ドローン","살인 드론","殺手無人機"],
+[431,"Renewal Pod","Vaina de renovación","Nacelle de renouvellement","Erneuerungskapsel","Casulo de Renovação","Rinnovo Capsula","Капсула обновления","自新花苞","リニューアルポッド","재생 파드","自新花苞"],
+[432,"Shinier Token","Ficha más brillante","Jeton encore plus brillant","Besonders glänzender Token","Ficha Mais Brilhante","Gettone scintillante","Еще более блестящий жетон","超闪亮代币","光り輝くトークン","더 반짝이는 토큰","超閃亮代幣"],
+[433,"Nutstack","Pila de tuercas","Sac à boulons","Mutternsack","Pilha de Porcas","Mucchio di dadi","Куча болтов","螺钉堆","ナットスタック","오비탈 배리어","螺釘堆"],
+[434,"Re-Flapp","Antiflapp","","","","","Ре-Флапп","蝙蝠克星","リフラップ","복제 플랩","蝙蝠剋星"],
+[435,"Tiny Flamespewer","Minilanzallamas","Microcrachefeu","Kleiner Flammenspucker","Pequeno Lança-chamas","Sputafiamme portatile","Крошечный огнемет","喷火小龙","超小型フレイムスピュワー","소형 불뿜개","噴火小龍"],
+[436,"Gapminder","Anticaídas","Sauvechute","Abgrundbeachter","Vigia de Vãos","Anticaduta","Высотный страхователь","裂隙防卫","ギャップマインダー","구멍 관리 장치","裂隙防衛"],
+[437,"Thorned Revenger","Reencauzador de espinas","Vengeur épineux","Dorniger Rächer","Vingador Espinhoso","Vendicatore Spinato","Шипастый мститель","荆棘复仇者","ソーンリベンジャー","가시 리벤저","荊棘復仇者"],
+[438,"Reboot","Reinicio","Redémarrage","Neustart","Reiniciar","Riavviare","Перезагрузка","重启射线","リブート","리부트","重啟射線"],
+[439,"Vendsmasher","Destructor de expendedoras","Distribudestructeur","Automatenzerschmetterer","Destruidor de Máquinas","Sfasciadistributori","Уничтожитель торговых автоматов","贩卖机锤","自販機スマッシャー","자판기 망치","販賣機錘"],
+[440,"Nutsaving Stringwire","Alambre guardatuercas","Filécrou","Muttern sparender Draht","Economizador de Porcas","Cavo salvadadi","Струна бережливости","省钉线缆","ナット節約ストリングワイヤー","너트 절약 철사","省釘線纜"],
+[441,"Armor Nut","Tuerca de armadura","Boulon armure","Panzerungsmutter","Porca Blindada","Dado corazza","Болт-броня","护甲螺钉","アーマーナット","방어구 너트","護甲螺釘"],
+[442,"Regenerative Plating","Blindaje regenerativo","Plaques régénératrices","Regenerative Panzerung","Blindagem Regenerativa","Cotta rigenerante","Регенерирующая броня","再生镀层","再生プレーティング","재생형 장갑","再生鍍層"],
+[443,"Enerative Plating","Blindaje energizante","Plaques énératrices","Enerative Panzerung","Blindagem Energizante","Cotta energizzante","Энергетическая броня","能量镀层","エネルギープレーティング","에너지형 장갑","能量鍍層"],
+[444,"Armorative Plating","Blindaje armadúrico","Plaques armuratives","Panzerative Panzerung","Blindagem Protetora","Cotta corazzante","Защитная броня","护甲镀层","アーマープレーティング","방어구형 장갑","護甲鍍層"],
+[445,"Emergency Beacon","Baliza de emergencia","Balise d’urgence","Notfallleuchtfeuer","Sinal de Emergência","Segnale d'emergenza","Аварийный радиомаяк","紧急信标","緊急用ビーコン","비상 신호기","緊急信標"],
+[446,"Thrift Actuator","Activador de ahorro","Déclencheur d’économies","Wirtschaftlichkeitsaktuator","Gerador de Promoção","Aziona sconto","Включатель экономии","打折券","倹約装置","절약 장치","打折券"],
+[447,"Crisis Overdrive","Procesador crítico","Surrégime de crise","Krisen-Overdrive","Sobrecarga de Crise","Overdrive crisi","Кризисное ускорение","危机超载","クライシスオーバードライブ","비상 과잉 가동","危機超載"],
+[448,"Crisis Timestopper","Pausador crítico","Stoppe-temps de crise","Krisen-Zeitstopper","Congelamento de Crise","Fermatempo","Кризисная остановка времени","危机时停","クライシスタイムストッパー","비상 시간 정지 장치","危機時停"],
+[449,"System Restore","Restauración del sistema","Restauration du système","Systemwiederherstellung","Restauração de Sistema","Ripristino di sistema","Восстановитель системы","系统还原","システム復元","시스템 복구","系統還原"],
+[450,"Armor Spreader","Extensor de armadura","Diffuseur d’armure","Panzerknacker","Espalhador de Armadura","Spargi corazza","Распространитель брони","拓展盔甲","アーマースプレッダー","방어구 분산 장치","拓展盔甲"],
+[451,"Choicebooster","Potenciador de opciones","Améliorateur de choix","Wahlverstärker","Reforço de Escolhas","Miglior assortimento","Увеличитель выбора","商店扩展","チョイスブースター","선택 증폭 장치","商店擴展"],
+[452,"Armor Bloom","Brote de armadura","Bourgeonnement d’armure","Panzerblüte","Florescer de Armadura","Fior di corazza","Расцвет брони","盔甲绽放","アーマーブルーム","방어구 꽃","盔甲綻放"],
+[453,"Meganut","Megatuerca","Méga-boulon","Megamutter","Megaporca","Megadado","Мегаболт","巨型螺钉","メガナット","메가너트","巨型螺釘"],
+[454,"Pure Flame","Llama pura","Flamme pure","Reine Flamme","Chama Pura","Fiamma pura","Чистое пламя","纯净火焰","ピュアフレイム","순수한 불길","純淨火焰"],
+[455,"Forgotten Memento","Recuerdo olvidado","Souvenir oublié","Vergessenes Memento","Recordação Esquecida","Cimelio dimenticato","Забытое воспоминание","遗忘的纪念品","忘れ形見","잊혀진 기념품","遺忘的紀念品"],
+[456,"Bracer of Battle","Brazalete batallador","Bracelet de bataille","Kampfstärkung","Bracelete da Batalha","Parabraccio da battaglia","Боевые нарукавники","战斗护腕","戦いのブレイサー","전투 팔찌","戰鬥護腕"],
+[457,"Mobility Realizer","Hiperfaja","Hyperceinture","Hyperschärpe","Realizador de Mobilidade","Iperfascia","Гиперпояс","移动增幅器","モビリティリアライザー","초고속 띠","移動增幅器"],
+[458,"Life Extender","Extensor vital","Extenseur de vie","Lebensverlängerer","Extensor Vital","Prolunga vita","Увеличитель жизни","生命扩展器","ライフの器","생명 연장 장치","生命擴展器"],
+[459,"Megaheart","Megacorazón","Megacœur","Megaherz","Megacoração","Megacuore","Мегасердце","大心脏","メガハート","메가하트","大心臟"],
+[460,"Vibroreserve","Vibrorreserva","Vibroréserve","","Vibrorreserva","Stimolatore","Виброрезерв","活力之源","バイブロリザーブ","진동 축전지","活力之源"],
+[461,"Reclaimed Spark","Chispa reivindicada","Éclat retrouvé","Wiedergewonnener Schwung","Centelha Reivindicada","Scintilla reclamata","Использованная искра","再生火花","再生の火花","재생 불꽃","再生火花"],
+[462,"Armor Scavenger","Detector de armaduras","Pilleur d’armure","Panzerungsplünderer","Detector de Armadura","Cercatore di corazze","Собиратель брони","护甲探测器","アーマー・スカベンジャー","방어구 탐지기","護甲探測器"],
+[463,"Entropy Lock","Trébol entrópico","Verrou entropique","Entropiesperre","Trava da Entropia","Ciocca d'entropia","Фиксатор энтропии","熵之锁","エントロピーロック","엔트로피 클로버","熵之鎖"],
+[464,"Striking Feather","Pluma impactante","Plume frappante","Zuschlagende Feder","Pena Admirável","Piuma irruente","Поражающее перо","惊人之羽","攻撃の羽根","충격의 깃털","驚人之羽"],
+[465,"Thunderous Boon","Dádiva atronadora","Bénédiction foudroyante","Donnernde Gunst","Dádiva Trovejante","Manna tonante","Оглушительный дар","雷鸣恩惠","雷鳴の恩恵","천둥의 힘","雷鳴恩惠"],
+[466,"Band of Might","Brazal poderoso","Bandeau de puissance","Machtband","Faixa do Poderio","Fascia della potenza","Укрепляющая повязка","巨力腕带","マイトバンド","힘의 밴드","巨力腕帶"],
+[467,"Mistimed Protector","Cronoprotector","Protecteur décalé","Schlecht abgestimmter Beschützer","Protetor Mal-cronometrado","Protettore inopportuno","Защита от неожиданностей","延时保护器","ミスタイムプロテクター","때를 놓친 수호자","延時保護器"],
+[468,"The Volunteer","El voluntario","Le Volontaire","Der Freiwillige","O Voluntário","Il volontario","Волонтер","志愿者","ボランティア","자원 봉사","志願者"],
+[469,"Thrillseeker","Temerario","Casse-cou","Abenteuerlustiger","Caçador de Emoções","Scavezzacollo","Искатель приключений","大无畏者","スリルシーカー","아슬아슬","大無畏者"],
+[470,"Quantum Spook","Espía cuántico","Apparition quantique","Quantenspuk","Espectro Quântico","Spavento quantico","Квантовый призрак","量子鬼怪","クァンタムスプーク","양자 관통 장치","量子鬼怪"],
+[471,"Hoarder's Might","Fuerza del acumulador","Puissance de l’Entasseur","Sammlers Macht","Força do Acumulador","Potenza dell'accumulatore","Богатство барахольщика","囤货癖的力量","ホーダーズ・マイト","수집의 위력","囤貨癖的力量"],
+[472,"Contractor Plus","Contratista plus","Contractuel plus","Auftragnehmer Plus","Contratante Plus","Costruttore plus","Работник Плюс","契约者Plus","コントラクタープラス","하청업자 플러스","契約者Plus"],
+[473,"Contractor Omega","Contratista omega","Contractuel oméga","Auftragnehmer Omega","Contratante Ômega","Costruttore omega","Работник Омега","契约者Omega","コントラクターオメガ","하청업자 오메가","契約者Omega"],
+[474,"Mixmatch Mastery","Maestría combinada","Maîtrise du malassortiment","Mischmasch-Meisterei","Maestria da Mistura","Maestria nella miscelazione","Искусство смешения","混合作战大师","ミックスマッチマスター","종합 숙련","混合作戰大師"],
+[475,"Charging Magnet","Magneto de carga","Aimant de charge","Magnetladung","Ímã Carregado","Magnete carico","Заряжающийся магнит","充能磁铁","チャージマグネット","충전 자석","充能磁鐵"],
+[476,"World Slug","Babosa planetaria","Ver mondial","Weltenschnecke","Lesma Mundial","Rallentatore","Мировое препятствие","世界鼻涕虫","ワールド・スラッグ","세계 민달팽이","世界鼻涕蟲"],
+[477,"Leafmetal Plating","Blindaje de hojas metálicas","Plaques de feuilles métalliques","Blattmetallpanzerung","Folhas de Metal","Cotta di foglie metalliche","Листовая броня","轻薄镀层","リーフメタル・プレーティング","잎금속 장갑","輕薄鍍層"],
+[478,"Zookeeper's Sigil","Sello del guardazoo","Sceau du gardien de zoo","Tierpflegers Siegel","Sigilo do Domador","Sigillo del guardiano dello zoo","Значок работника зоопарка","动物管理员的符号","飼育係の印","사육사의 인장","動物管理員的符號"],
+[479,"Nutspewer","Lanzatuercas","Cracheur de boulons","Mutternspucker","Cuspidor de Porcas","Sputadadi","Болтомет","螺钉喷洒器","ナットスピューアー","너트 분출 장치","螺釘噴灑器"],
+[480,"Static Clicklets","Cliquetas estáticas","Crampointes fixes","Haftklicker","Presilhas Estáticas","Rumore di elettricità statica","Статические цеплялки","静态贴","静止クリックレット","정전기 접착기","靜態貼"],
+[481,"Fortune Stabilizer","Estabilizador de suerte","Stabilisateur de chance","Glücksstabilisierer","Estabilizador de Sorte","Stabilizzatore della fortuna","Стабилизатор удачи","运气稳定器","フォーチュンスタビライザー","행운 안정기","運氣穩定器"],
+[482,"Spicy Incense","Incienso potente","Encens épicé","Würzrauch","Incenso Forte","Incenso speziato","Пряное благовоние","辛辣香火","スパイシーインセンス","자극적인 향","辛辣香火"],
+[483,"Patchwork Connector","Conector de inventos","Connecteur de mosaïque","Flickwerkverbinder","Conector de Retalhos","Connettore patchwork","Соединитель","拼图连接器","パッチワークコネクター","패치워크 연결기","拼圖連接器"],
+[484,"Vitaboost","Vitaumento","Vitabonus","","Impulso Vital","Potenziavita","Тонизатор","生命增强","バイタルブースト","활력부스트","生命增強"],
+[485,"Thorned Hull","Cubierta espinada","Cosse épineuse","Dornenhülle","Carcaça Espinhosa","Scafo acuminato","Колючая кожа","荆棘反伤壳","有刺外皮","가시 몸통","荊棘反傷殼"],
+[486,"Juiced Reserves","Reservas potenciadas","Réserves énergisées","Angeregte Reserven","Reservas Poderosas","Riserve pompate","Богатые резервы","能量储备","ジュースリザーブ","강화 비축","能量儲備"],
+[487,"Kinetic Converter","Convertidor cinético","Transformateur cinétique","Kinetikkonverter","Conversor Cinético","Convertitore cinetico","Кинетический конвертер","动能转换器","キネティックコンバーター","운동에너지 변환기","動能轉換器"],
+[488,"Boltdash","Desplazamiento relámpago","Glissplosion","Blitzsprint","Impulso Raio","Corsa tonante","Взрывной рывок","闪电冲刺","ボルトダッシュ","대시볼트","閃電衝刺"],
+[489,"Reflex Rapidifier","Rapidificador de reflejos","Rapidifieur de réflexes","Reflexbeschleuniger","Rapidificador de Reflexos","Acceleratore di riflessi","Ускоритель рефлексов","反射加速器","反射ブースター","반사신경 가속기","反射加速器"],
+[490,"Utilifier","Utilificador","Énergiseur","Vernutzer","Utilitarizador","Utilificatore","Утилизатор","超能转换","ユーティリファイア","활용기","超能轉換"],
+[491,"Vibrofocus","Vibroenfoque","Vibroconcentration","Vibrofokus","Vibrofoco","","Виброфокус","活力集中","バイブロフォーカス","진동축전","活力集中"],
+[492,"Leafpetal","Hojátalo","Pétalfeuille","Blattmetall","Pétala de Folha","Petalofoglia","Лист на ветру","叶瓣","リーフペタル","잎새","葉瓣"],
+[493,"Splintering Twinifier","Clonador de gemelos","Cloneur-diviseur","Spaltender Verdoppler","Talhador de Gêmeos","Gemellizzatore","Разделяющий дубликатор","分裂克隆器","スプリンタリング・ツインファイア","복제품 복제기","分裂克隆器"],
+[494,"Zookeeper's Zeal","Ímpetu del guardazoo","Zèle de gardien de zoo","Zoobesitzers Eifer","Zelo do Domador","Zelo del guardiano dello zoo","Зоологическое рвение","动物管理员的狂热","飼育係の熱意","사육사의 열정","動物管理員的狂熱"],
+[495,"Crisis Lifebank","Crisis de banco de vida","Banque de vie de crise","Krisen-Lebensbank","Banco de vida emergencial","Riserva di vita anti-crisi","Кризисный банк жизни","危机生命库","クライシス・ライフバンク","위기 생명은행","危機生命庫"],
+[496,"Deconstructor's Might","Poder demoledor","Puissance du Déconstructeur","Macht des Dekonstruktors","Poder do Desconstrutor","Potenza Decostruttrice","Мощь деконструктора","暴力拆解机","ディコンストラクターズ・マイト","해체자의 힘","暴力拆解機"],
+[497,"Armorall","Blindaje total","Tout-Armure","","Armatudo","Armaturatotale","Арморалл","全面装甲","アーマーオール","아머올","全面裝甲"],
+[498,"Unflappable","Imperturbable","Imperturbable","Unflappierbar","Inflapeável","Imperturbabile","Невозмутимый","难以扇动","アンフラッパブル","흔들림 없는 능력","充能增幅器"],
+[499,"Intensifier","Intensificador","Intensif","Verstärker","Intensificador","Intensificatore","Усилитель","充能增幅器","インテンシファイア","강화기","衝刺增幅器"],
+[500,"Force Resonator","","","","","","","","","",""],
+[501,"Case Resonator","","","","","","","","","",""],
+[502,"Cranial Resonator","","","","","","","","","",""],
+[503,"Kinetic Resonator","","","","","","","","","",""],
+[504,"Core Extender","Extensor nuclear","Rallonge de noyau","Kern-Erweiterung","Extensor de Núcleo","Estensore del nucleo","Наполнитель ядра","核心拓展装置","コアエクステンダー","코어 익스텐더","核心拓展裝置"],
+[505,"Core Expander","Expansor de núcleo","Développeur de noyau","Kern-Expander","Expansor de Núcleo","Espansione nucleo","Усилитель кора","核心延长装置","コアエクスパンダー","코어 익스펜더","核心延長裝置"],
+[506,"Core Bulkener","Incrementador nuclear","Renforceur de noyau","Kern-Optimierer","Volumador de Núcleo","Ampliatore del nucleo","Главный накопитель","核心缩略装置","コアバルクナー","코어 벌크너","核心縮略裝置"],
+[507,"Core Emboldener","Estimulador nuclear","Enhardisseur de noyau","Kern-Verstärker","Encorajador de Núcleo","Potenziatore del nucleo","Стимулятор ядра","核心强心装置","コアエンボルドナー","코어 임볼드너","核心強心裝置"],
+[508,"Core Luddite","Ludita nuclear","Luddite de noyau","Kernluddit","Ludita de Núcleo","Luddista del nucleo","Луддит ядра","核心限制装置","コアラダイト","코어 러다이트","核心限制裝置"],
+[509,"Field Integrator","Integrador de campo","Intégrateur de terrain","Feldintegrator","Integrador de Campo","Integratore da campo","Интегратор поля","战场整合装置","フィールドインテグレーター","필드 인터그레이터","戰場整合裝置"],
+[510,"Mobility Enabler","Activador de movilidad","Facilitateur de mobilité","Mobilitätshelfer","Capacitador de Movimento","Abilitatore di mobilità","Активатор мобильности","移动启用装置","モビリティーイネイブラー","기동성 인에이블러","移動啟用裝置"],
+[511,"Utility Enabler","Activador de utilidades","Facilitateur d'utilité","Funktionshelfer","Capacitador de Utilidade","Abilitatore di utilità","Активатор полезных свойств","公用启用装置","ユーティリティーイネイブラー","유틸리티 인에이블러","公用啟用裝置"],
+[512,"Resilience Enabler","Activador de resistencia","Facilitateur de résilience","Belastbarkeitshelfer","Capacitador de Resiliência","Abilitatore di resilienza","Активатор устойчивости","恢复启用装置","レジリエンスイネイブラー","회복력 인에이블러","恢復啟用裝置"],
+[513,"Force Enabler","Activador de fuerza","Facilitateur de force","Stärkehelfer","Capacitador de Força","Abilitatore di forza","Активатор силы","力量执行装置","フォースイネイブラー","힘 인에이블러","力量執行裝置"],
+[514,"Health Coronator","Coronador de salud","Coronateur de santé","Lebenscoronator","Coroador de Saúde","Esaltatore di salute","Коронатор здоровья","生命延长装置","ヘルスコロネーター","체력 코로네이터","生命延長裝置"],
+[515,"Core Widener","Ampliador de núcleos","Élargissement de la base","Kern-Verbreiterung","Alargador de Núcleo","Espansore del nucleo","Расширитель ядра","核心拓宽装置","コアワイドナー","코어 와이드너","核心拓寬裝置"],
+[516,"Core Overloader","Sobrecargador nuclear","Surchargeur de noyau","Kern-Überladung","Sobrecarregador de Núcleo","Caricatore del nucleo","Перегрузчик ядра","核心超载装置","コアオーバーローダー","코어 오버로더","核心超載裝置"],
+[517,"Core-Hull Multiplexer","Multiplexor de núcleos de casco","Multiplexeur de noyau et de coque","Kernhüllen-Multiplexer","Multiplexador de Casco do Núcleo","Multiplexer del nucleo-corazza","Мультиплексор корпуса ядра","核心-机体调制器","コア外套マルチプレクサー","코어-헐 멀티플렉서","核心-機體調製器"],
+[518,"Core-Vibro Multiplexer","Multiplexor de vibronúcleos","Multiplexeur vibrant de noyau","Kern-Vibro-Multiplexer","Multiplexador de Vibração do Núcleo","Multiplexer del nucleo-vibro","Вибро-мультиплексор ядра","核心-振动调制器","コア振動マルチプレクサー","코어-바이브로 멀티플렉서","核心-振動調製器"],
+[519,"Core-Force Multiplexer","Multiplexor de núcleos de fuerza","Multiplexeur de force de noyau","Kern-Stärke-Multiplexer","Multiplexador de Força do Núcleo","Multiplexer del nucleo-forza","Силовой мультплексор ядра","核心-力量调制器","コアフォースマルチプレクサー","코어-포스 멀티플렉서","核心-力量調製器"],
+[520,"Core-Power Multiplexer","Multiplexor de núcleos de poder","Multiplexeur de puissance de noyau","Kern-Kraft-Multiplexer","Multiplexador de Poder do Núcleo","Multiplexer del nucleo-potenza","Энергетический мультиплексор ядра","核心-超能调制器","コアパワーマルチプレクサー","코어-파워 멀티플렉서","核心-超能調製器"],
+[521,"Frail Glory","Frágil gloria","Gloire fragile","Zerbrechlicher Ruhm","Glória Frágil","Gloria fragile","Хрупкая слава","脆弱的荣耀","空疎な栄光","쇠약한 영광","脆弱的榮耀"],
+[522,"Shopaholic","Adicto a las compras","Accro au shopping","Kaufsüchtig","Comprólatra","Malato di shopping","Шопоголик","购物狂","買い物中毒","쇼핑 중독","購物狂"],
+[523,"Advanced Repair","Reparación avanzada","Réparation avancée","Erweiterte Reparatur","Reparo Avançado","Riparazione avanzata","Расширенный ремонт","高级维修","高度修復","고급 수리","高級維修"],
+[524,"Might Harvester","","","","Colheita de Força","","","威力收割者","マイトハーベスター","","威力收割者"],
+[525,"Power Harvester","","","","Colheita de Poder","","","超能收割者","パワーハーベスター","","超能收割者"],
+[526,"Kinetic Harvester","","","","Colheita Cinética","","","动能收割者","キネティックハーベスター","","動能收割者"],
+[527,"Resilience Harvester","","","","Colhetor Resiliente","","","复原力收割者","レジリエンスハーベスター","","復原力收割者"],
+[528,"Orb Enthusiast","","","","Entusiasta de Orbes","","","球体爱好者","オーブマニア","","球體愛好者"],
+[529,"Scrap Scrambler","Triturador de fragmentos","Brouilleur de ferraille","Schrottschild","Escudo de Sucata","Scudo di Rottami","Металлоломный Щит","废品争夺者","スクラップ・スクランブラー","스크랩 스크램블러","廢品爭奪者"],
+[530,"Solution Gambler","Solucionador compulsivo","Parieur de solutions","Spielsüchtig","Apostador Solução","Scommettitore di soluzioni","Игрок с решениями","赌徒的手段","ソリューションギャンブラー","솔루션 갬블러","賭徒的手段"],
+[531,"Autotank","Autotanque","Auto-réservoir d'énergie","","Autotanque","Autoserbatoio","Автобак","自动能量罐","オートタンク","오토탱크","自動能量罐"],
+[534,"Spent Autotank","Autotanque gastado","Auto-réservoir d'énergie épuisé","Autotank verwendet","Autotanque Gasto","Autoserbatoio vuoto","Израсходованный автобак","已用的自动能量罐","消費済みオートタンク","사용한 오토탱크","已用的自動能量罐"],
+[535,"Uncertain Blessing","Bendición incierta","Bénédiction incertaine","Ungewissser Segen","Bênção Incerta","Benedizione incerta","Неопределенное благословение","混沌祝福","不確実の恩寵","불확실한 축복","混沌祝福"],
+[536,"Prototype Resonator","Resonador prototipo","Prototype Résonateur","Prototyp-Resonator","Ressoador de Protótipo","Risonatore prototipi","Прототип резонатора","原型谐振器","プロトタイプ共鳴器","프로토타입 공명기","原型諧振器"],
+[537,"Protobalancer","Protobalanceador","Proto-équilibreur","","Protobalanceador","Equilibratore prototipi","Протобалансер","原型平衡器","プロトバランサー","프로토밸런서","原型平衡器"],
+[538,"Shopsmasher","Rompedor de tiendas","Démolisseur de magasin","Shopschmetterer","Consumista de Lojas","Fenomeno da Negozio","Магазинный Крушитель","商店粉碎者","ショップスマッシャー","샵스매셔","商店粉碎者"],
+[539,"Speed Demon","Demonio de la velocidad","Démon de vitesse","Höllenhund","Demônio da Velocidade","Demone della Velocità","Демон Скорости","疾速恶魔","スピードデーモン","스피드 광","疾速惡魔"],
+[540,"Unstoppable Force","Fuerza imparable","Force imparable","Unaufhaltbare Kraft","Força Imparável","Forza Inarrestabile","Неудержимая Сила","不可阻挡之力","アンストッパブル・フォース","통제불가능한 힘","不可阻擋之力"],
+[541,"Coup de Grace","Golpe de gracia","Coup de grâce","","Golpe de Misericórdia","Colpo di Grazia","Удар Милосердия","致命一击","情けの一撃","최후의 일격","致命一擊"],
+[542,"Thrill of Battle","Emoción de la batalla","Frisson de bataille","Kampfeslust","Emoção da Batalha","Brivido della Battaglia","Азарт Битвы","战斗快感","戦いのスリル","전투의 긴장감","戰鬥快感"],
+[543,"Barbarian's Resolve","Determinación del bárbaro","Volonté du barbare","Barbarenbeschluss","Determinação do Bárbaro","Risolutezza del Barbaro","Решимость Варвара","野蛮人的决心","バーバリアンの決意","야만인의 리졸브","野蠻人的決心"],
+[544,"Juggernaut","Fuerza de la naturaleza","Mastodonte","Moloch","Corpulento","Colosso","Джаггернаут","大力士","ジャガノート","저거너트","大力士"],
+[545,"Mind Palace","Palacio de la mente","Palais de l'esprit","Gedächnispalast","Palácio Mental","Palazzo Mentale","Дворец Разума","心灵宫殿","マインドパレス","마인드 팰리스","心靈宮殿"],
+[546,"Fatal Fury","Furia fatal","Fureur fatale","Raserei","Fúria Fatal","Furia Fatale","Смертельная Ярость","致命之怒","フェイタル・フューリー","치명적 분노","致命之怒"],
+[547,"Excitement Engine","Motor de entusiasmo","Moteur d'excitation","Spannungsmotor","Motor de Empolgação","Motore dell'Entusiasmo","Двигатель Возбуждения","兴奋引擎","エキサイトメント・エンジン","흥분의 엔진","興奮引擎"],
+[548,"Calculated Strike","Golpe calculado","Frappe calculée","Kalkulierter Schlag","Golpe Calculado","Colpo Calcolato","Расчетливый Удар","精确打击","計算された攻撃","계산된 공격","精確打擊"],
+[549,"Burn for Glory","Arder por la gloria","Combustion pour la gloire","Für Ruhm brennen","Queimadura por Glória","Brucia per la Gloria","Сгорание ради Славы","为荣耀而燃烧","栄光に燃えろ","영광의 상처","為榮耀而燃燒"],
+[550,"Grazing Harvester","Recolector por esquivado","Récolteur d'égratignures","Weidende Erntemaschine","Tirador de fino","Mietitore da pascolo","Сборщик неуязвимости","极限收割者","グレイジングハーベスター","그레이징 하베스터","極限收割者"],
+[551,"Blood Price","Precio de la sangre","Prix du sang","Blutpreis","Preço em Sangue","Prezzo di sangue","Кровавая цена","血的代价","血の代償","블러드 프라이스","血的代價"],
+[552,"Greased Fate","Destino engrasado","Destin graissé","Geschmiertes Schicksal","Destino Oleoso","Destino untuoso","Подмазанная судьба","命运反转","グリースドフェイト","그리즈드 페이트","命運反轉"],
+[553,"Counterstrike","Contraataque","Contre-attaque","Gegenangriff","Contra-ataque","Contrattacco","Контрудар","反击","反撃","카운터스트라이크","反擊"],
+[554,"Top Shelf","Repisa superior","Étagère supérieure","Oberstes Regal","Número Um","Scaffale superiore","Высшая марка","完美伤害","一流","탑 셸프","完美傷害"],
+[555,"Shield Bash","Golpe de escudo","Frappe de bouclier","Schild Bash","Golpe de Escudo","Sfondamento scudo","Удар щитом","盾牌猛击","シールドバッシュ","쉴드 배쉬","盾牌猛擊"],
+[556,"Crisis Clarity","Claridad de la crisis","Clarté de la crise","Krisenklarheit","Clareza da Crise","Chiarezza nella crisi","Кризисное понимание","危机助攻","クライシスクラリティ","크라이시스 클래러티","危機助攻"],
+[557,"Pain Circuit","Circuito de dolor","Circuit de douleur","Schmerzkreislauf","Circuito de Dor","Circuito del dolore","Цепь боли","疼痛回路","ペインサーキット","페인 써킷","疼痛回路"],
+[558,"Rage Circuit","Circuito de ira","Circuit de rage","Wutkreislauf","Circuito de Fúria","Circuito della rabbia","Цепь ярости","愤怒回路","レイジサーキット","레이지 써킷","憤怒回路"],
+[559,"Scrap Trawler","Arrastre de chatarra","Chalutier de ferraille","Schrottschlepper","Traineira de Ferro-Velho","Collezionista di rottami","Спасательный траулер","回收船","スクラップトローラー","스크랩 트롤러","回收船"],
+[560,"Charisma Protocol","Protocolo de carisma","Protocole de charisme","Charismaprotokoll","Protocolo de Carisma","Protocollo Carisma","Протокол харизмы","魅力协议","カリスマプロトコル","카리스마 프로토콜","魅力協議"],
+[561,"Armor Integrator","Integrados de armadura","Intégrateur d'armure","Waffenintegrator","Integrador de armaduras","Integratore di armature","Интегратор брони","装甲聚合器","アーマーインテグレーター","방어구 통합기","裝甲聚合器"],
+[562,"Autocompleter","Autocompletador","Autocompléteur","Autovervollständiger","Autocompletar","Completamento automatico","Автозаполнение","自动完成器","オートコンプリ―タ―","자동완성기","自動完成器"],
+[563,"Scrap Sleuth","Detective de chatarra","Limier de Déchets","Scrap-Detektiv","Detetive de sucata","Investigatore di rottami","Мусорный сыщик","废料侦探","スクラップスルース","스크랩 탐정","廢料偵探"],
+[564,"Smuggler Attractor","Atractor de contrabandistas","Appât à contrebandiers","Schmuggleranzieher","Atrator de Contrabandistas","Attrattore di contrabbandieri","Магнит для контрабандистов","走私犯吸引者","密輸者アトラクター","밀수꾼 유혹 장치","走私犯吸引者"],
+[565,"Scrappy Scrapper","Chatarrero chatarra","Récupérateur teigneux","Rauflustiger Schläger","Lutador Raspador","Rottamatore sgarruppato","Мусорный скребок","垃圾废料贩","スクラッピースクラッパー","스크래피 스크래퍼","垃圾廢料販"],
+[566,"Useless Garbage","Basura inútil","Ordures inutiles","Nutzloser Schrott","Lixo inútil","Immondizia inutile","Бесполезный мусор","垃圾渣渣","役立たずのゴミ","쓸모 없는 쓰레기","垃圾渣渣"],
+[567,"Into the Fray","En la pelea","Dans la mêlée","In den Kampf","Na briga","Nella mischia","В бой","投入战斗","戦場へ突入","싸움 속으로","投入戰鬥"],
+[568,"Patient Hunter","Cazador de pacientes","Chasseur patient","Geduldiger Jäger","Caçador Paciente","Cacciatore paziente","Терпеливый охотник","耐心的猎人","ペイシェントハンター","환자 사냥꾼","耐心的獵人"],
+[569,"Doppelgel","Doble gel","Copiegel","","","Doppiogel","Двойной гель","双倍凝胶","ドッペルゲル","도플겔","雙倍凝膠"],
+[570,"Challenger's Banner","","","","","","","","","",""],
+[571,"Superweight","Peso Superpesado","Poids plume","Supergewicht","Superpeso","Superpeso","Супервес","超重量级","スーパーウェイト","슈퍼웨이트","超重量級"],
+[572,"Antiquated Design","Diseño Anticuado","Conception désuète","Veraltete Gestaltung","Design Antiquado","Design antiquato","Устаревший Дизайн","古旧的设计","旧型デザイン","구식 디자인","古舊的設計"],
+[573,"Charm","Encanto","Charme","Charme","Charme","Incanto","Обаяние","魅力","チャーム","매력","魅力"],
+[574,"Delayed Glorification","Glorificación Retardada","Glorification Différée","Verzögerte Verherrlichung","Glorificação Atrasada","Glorificazione Ritardata","Отложенное Возвеличение","延长荣耀","栄光の遅延","지연된 영광","延長榮耀"],
+[575,"Hypetrain","Tren de Hype","","","","","Гипотрен","狂热列车","ハイプトレイン","하이프 트레인","狂熱列車"],
+[576,"Glorious Defense","Defensa Gloriosa","Défense Glorieuse","Glorreiche Verteidigung","Defesa Gloriosa","Difesa Gloriosa","Славная Защита","荣耀防御","グロリアスディフェンス","영광의 방어","榮耀防禦"],
+[577,"High Flight","Alto Vuelo","Vol Élevé","Hoher Flug","Voo Alto","Alto Volo","Высокий Полет","跃入高空","ハイフライト","고공 비행","躍入高空"],
+[578,"Glorious Returns","Retornos Gloriosos","Retours Glorieux","Glorreiche Rückkehr","Retorno Glorioso","Ritorni Gloriosi","Славные Возвращения","荣耀回收","グロリアスリターンズ","영광의 반환","榮耀回收"],
+[579,"Thirsting Glory","Gloria Sedienta","Gloire Assoiffée","Durstiger Ruhm","Glória Sedenta","Entusiasmo Assetato","Жажда Славы","渴求荣耀","渇望の栄光","갈증나는 영광","渴求榮耀"],
+[580,"Bell of Novae","Campana de Novae","Cloche des Novae","Glocke der Novae","Guizo das Novas","Campana di Novae","Колокол Новы","Novae之钟","ノヴァエのベル","노바의 종","新星鈴鐺"],
+[581,"Homing Bell","Campana Perseguidora","Cloche à tête chercheuse","Suchglocke","Guizo Teleguiado","Campana a Ricerca","Самонаводящийся Колокол","追踪之钟","ホーミングベル","호밍 벨","追蹤鈴鐺"],
+[582,"Vibrant Bell","Campana Vibrante","Cloche vibrante","Lebendige Glocke","Guizo Vibrante","Campana Vibrante","Колокола Жизни","活力之钟","活力ベル","활기찬 벨","活力鈴鐺"],
+[583,"Roaring Bell","Campana Rugiente","Cloche rugissante","Brüllende Glocke","Guizo Rugidor","Campana Ruggente","Ревущий Колокол","咆哮之钟","彷徨うベル","포효하는 벨","咆哮鈴鐺"],
+[584,"Chaining Bell","Campana Enlazadora","Cloche enchaînée","Kettenglocke","Guizo Encadeado","Campana a Catena","Цепной Колокол","连锁之钟","連鎖ベル","연쇄 벨","連鎖鈴鐺"],
+[585,"Vengeful Bell","Campana Vengativa","Cloche vengeresse","Rachsüchtige Glocke","Guizo Vingativo","Campana Vendicativa","Мстительный Колокол","复仇之钟","復讐のベル","복수의 벨","復仇鈴鐺"],
+[586,"Bell of the Archmagus","Campana del Archimago","Cloche de l'Archimage","Glocke des Erzmagiers","Guizo do Arquimago","Campana dell'Arcimagus","Колокол Архимага","大法师之钟","アーチマガスのベル","대마법사의 벨","大法師的鈴鐺"],
+[587,"Zealous Bell","Campana Celosa","Cloche zélée","Eifrige Glocke","Guizo Zeloso","Campana Zelante","Ревностный Колокол","狂热之钟","熱狂的なベル","열정적인 벨","熱忱鈴鐺"],
+[588,"One-Two Bell","Campana Un-Dos","Cloche un-deux","Eins-Zwei-Glocke","Guizo Um-Dois","Campana Uno-Due","Двойной Колокол","一二之钟","ワンツーベル","원투 벨","一二鈴鐺"],
+[589,"Stoic Bell","Campana Estoica","Cloche stoïque","Statische Glocke","Guizo Estoico","Campana Stoica","Стойкий Колокол","坚定之钟","冷静なベル","냉정한 벨","堅定鈴鐺"],
+[590,"Blocking Bell","Campana Bloqueadora","Cloche bloquante","Blockierende Glocke","Guizo Bloqueador","Campana Difensiva","Блокирующий Колокол","防御之钟","ブロックベル","방어 벨","防護鈴鐺"],
+[591,"D-Vulcan","","","D-Vulkan","Vulcan D","","Д-Вулкан","D-火神","Dバルカン","D-벌컨","D-火神"],
+[592,"Lead Chungler","Chungle de Plomo","Chungler de plomb","Bleiwurfschlucker","Coisador de Chumbo","Chungler di Piombo","Свинцовый Чанглер","铅块","リードチャングラー","리드 청글러","鉛塊頭"],
+[593,"Static Shock","Choque Estático","Choc statique","Statischer Schock","Choque Estático","Shock Statico","Статический Шок","静电震击","静電気ショック","정적 충격","靜電震擊"],
+[594,"Energy Viper","Víbora de Energía","Vipère énergétique","Energieviper","Víbora de Energia","Viper Energetica","Энергетическая Змея","能量毒蛇","エナジーヘビ","에너지 바이퍼","能量毒蛇"],
+[595,"Falcon Paw","Garra de Halcón","Patte de faucon","Falkenpfote","Pata de Falcão","Zampa di Falco","Коготь Сокола","猎鹰爪","ハヤブサの手","매의 발톱","鷹爪"],
+[596,"Condor Claw","Garra de Cóndor","Griffe de condor","Kondorklaue","Garra de Condor","Artiglio di Condor","Коготь Кондора","秃鹰爪","コンドルの鉤爪","콘도르 발톱","禿鷲爪"],
+[597,"Solar Siphon","Sifón Solar","Siphon solaire","Sonnenabsauger","Sifão Solar","Sifone Solare","Солнечный Сифон","太阳虹吸","ソーラーサイフォン","태양 흡입기","太陽吸收"],
+[598,"Farseer","Vidente","Voyant","Weitsicht","Vidente","Vegente","Дальновидец","远见","遠くを見通す者","원거리 조준사","先知"],
+[599,"Gemini?","¿Geminis?","Gémeaux ?","Zwillinge?","Gêmeos?","","Близнецы?","双子？","ジェミニ？","쌍둥이?","雙子？"],
+[600,"High Charity","Gran Caridad","Grande charité","Große Wohltätigkeit","Alta Caridade","Alta Carità","Высокая Благотворительность","高尚慈善","高潔な慈悲","고위 자선","高慈善"],
+[601,"Acid Bubbler","Burbujas Ácidas","Bulleur acide","Säureblubber","Borrifador Ácido","Bolla Acida","Кислотный Пузырь","酸泡泡","アシッドバブラー","산성 버블러","酸泡沫發射器"],
+[602,"Twin Tines","Tenedores Gemelos","Fourche jumelle","Zwillingszinken","Dentes Gêmeos","Doppie Denti","Двойные Вилки","双叉","一対の歯","쌍둥이 포크","雙叉"],
+[603,"Catling Gun","","Pistolet chatling","Katling Gun","Miautralhadora","","Кошачий Гатлинг","猫枪","キャトリング砲","고양이 건","貓爪機槍"],
+[604,"Patience & Understanding","Paciencia y Entendimiento","Patience & Compréhension","Geduld & Verständnis","Paciência e Compreensão","Pazienza e Comprensione","Терпение и Понимание","耐心与理解","忍耐と理解","인내와 이해","耐心與理解"],
+[605,"Falcon's Cry","Grito del Halcón","Cri du faucon","Falkenschrei","Grito do Falcão","Pianto di Falco","Крик Сокола","猎鹰之吼","ハヤブサの叫び","매의 울음","鷹之哭喊"],
+[606,"Raucous Rhythm","Ritmo Ruidoso","Rythme fracassant","Raues Rhythmus","Ritmo Estrondoso","Ritmo Fracassante","Шумный Ритм","吵闹的节奏","騒々しいリズム","소란스러운 리듬","喧囂節奏"],
+[607,"Precision Pummeler","Aplastador de Precisión","Pilonneur de précision","Präzisionsprügler","Atacante de Precisão","Pestaggio di Precisione","Прецизионный Бомбардир","精确轰击者","高精度殴打","정밀 타격기","精確打擊者"],
+[608,"Beam Ball","Bola de Rayo","Balle à faisceau","Strahlkugel","Disparo Bolinha","Palla del Raggio","Лучевой Шар","光束球","ビームボール","빔 볼","光球"],
+[611,"Mischief Missile","Misil Travieso","Missile de méfait","Mischief-Rakete","Míssil de Travessura","Missile del Dispetto","Шалость Ракеты","恶作剧导弹","いたずらミサイル","말썽 미사일","淘氣導彈"],
+[613,"Denial Wave","Onda de Negación","Vague de déni","Ablehnungswelle","Onda de Negação","Onda di Negazione","Волна Отрицания","否定波","拒否ウェーブ","부정의 파도","拒絕波"],
+[614,"Slicing Maelstrom","Torbellino Cortante","Maelstrom tranchant","Schneidender Strudel","Turbilhão Fatiador","Vortice Tagliente","Вихрь Сечения","旋风斩","スライス大渦巻","절단 폭풍","切割旋風"],
+[615,"Wildfire Yarn","Hilo de Fuego Salvaje","Fil de feu","Wildes Feuerknäuel","Novelo Selvagem","Filato Selvaggio","Дикая Пряжа","野火线球","野火の糸","들불 실타래","野火毛線"],
+[616,"World Igniter","Encendedor de Mundos","Allumeur de monde","Weltentzünder","Ignitor de Mundos","Accenditore del Mondo","Разжигатель Миров","世界引爆器","ワールドイグナイター","세계 점화기","世界點燃者"],
+[617,"Kumoneko","","","","","","Кумонеко","","クモネコ","쿠모네코","蜘蛛貓"],
+[618,"Murder Mitten","Manopla Asesina","Mitten meurtrier","Mörderpfote","Luvinha Assassina","Zampa Assassina","Убийственная Лапа","谋杀爪","殺人者の手袋","살인 미트","殺戮爪"],
+[619,"Vile Totem","Tótem Vil","Totem vil","","Totem Vil","Totem Vile","Тотем Зла","邪恶图腾","卑劣なトーテム","사악한 토템","邪惡圖騰"],
+[620,"Crystal Crash","Choque Cristalino","Crash de cristal","Kristallcrash","Colisão de Cristal","Crash Cristallino","Кристальный Удар","水晶撞击","クリスタルクラッシュ","크리스탈 충돌","水晶撞擊"],
+[622,"Beaming Gaze","Mirada Fulminante","Regard rayonnant","Strahlender Blick","Olhar Penetrante","Sguardo Raggiante","Лучевой Взгляд","光束凝视","ビームを放つ眼差し","빔 응시","凝視光束"],
+[623,"Cat-kuhouha","","","Kat-kuhouha","Gato-kuhouha","","Кэт-кухоуха","猫-库霍哈","キャット・クホウハ","고양이-쿠호우하","貓之能量波"],
+[624,"Consummate V","","Consommateur V","Vollkommener V","Consumar V","","Совершенство V","完美V","完璧なV","완전한 V","V 型技藝"],
+[625,"Focus Up!","¡Concéntrate!","Concentration !","Fokus hoch!","Foco!","","Сосредоточься!","专注","注目！","집중해라!","提升效率！"],
+[626,"Productivity Boost","Impulso de Productividad","Boost de productivité","Produktivitätsschub","Aumento de Produtividade","Impulso di Produttività","Увеличение Производительности","生产力提升","生産性ブースト","생산성 증대","生產力提升"],
+[627,"Giga Void","Vacío Giga","Vide géant","Giga-Leere","Giga Vazio","Vuoto Gigante","Гига Вакуум","虚无炸弹","ギガボイド","기가 보이드","巨大的虛無"],
+[628,"Cosmic Claw","Garra Cósmica","Griffe cosmique","Kosmische Klaue","Garra Cósmica","Artiglio Cosmico","Космическая Лапа","宇宙爪","宇宙の鉤爪","코스믹 클로","宇宙爪"],
+[629,"Volt Tackle","Placaje Voltaico","Tacle éclair","Volt-Tackle","Investida Voltaica","Tackle Voltaico","Вольтовая Атака","电光一闪","ボルトタックル","볼트 태클","電光衝擊"],
+[630,"Patient Protector","Protector Paciente","Protecteur patient","Geduldiger Beschützer","Protetor Paciente","Protettore Paziente","Терпеливый Защитник","耐心的保护者","忍耐強いプロテクター","인내심 있는 보호자","耐心保護者"],
+[631,"Vigilant Hunter","Cazador Vigilante","Chasseur vigilant","Wachsamer Jäger","Caçador Vigilante","Cacciatore Vigilante","Бдительный Охотник","警觉的猎人","隙のないハンター","경계하는 사냥꾼","警惕獵人"],
+[632,"Vigilant Flame","Llama Vigilante","Flamme vigilante","Wachsame Flamme","Chama Vigilante","Fiamma Vigilante","Бдительное Пламя","警觉的火焰","隙のない炎","경계하는 불꽃","警惕烈焰"],
+[633,"Vigilant Speedster","Velocista Vigilante","Speedster vigilant","Wachsamer Sprinter","Velocista Vigilante","Velocista Vigilante","Бдительный Скоростной","警觉的速度者","隙のないスピードスター","경계하는 스피드스터","警惕速度者"],
+[634,"Reinforced Sponge","Esponja Reforzada","Éponge renforcée","Verstärkter Schwamm","Esponja Reforçada","Spugna Rinforzata","Усиленная Губка","加强海绵","強化されたスポンジ","강화된 스펀지","加強的海綿"],
+[635,"Aerial Juggler","Acróbata Aéreo","Jongleur aérien","Luftjongleur","Acrobata Aéreo","Giocoliere Aereo","Воздушный Жонглер","空中杂耍者","空中ジャグラー","공중 곡예사","空中雜技"],
+[636,"Phoenix Feather","Pluma del Fénix","Plume de Phoenix","Phönixfeder","Pena de Fênix","Piuma della Fenice","Перо Феникса","凤凰羽毛","不死鳥の羽根","피닉스 깃털","鳳凰羽毛"],
+[637,"Anchored Wings","Alas Ancladas","Ailes ancrées","Verankerte Flügel","Asas Ancoradas","Ali Ancorate","Анкеры Крыльев","固定的翅膀","繋ぎ止められた翼","고정된 날개","錨定之翼"],
+[638,"Flame of Clarity","Llama de Claridad","Flamme de clarté","Flamme der Klarheit","Chama da Clareza","Fiamma della Chiarezza","Пламя Ясности","清晰之火","清澄の炎","명확성의 불꽃","清晰之火"],
+[639,"Crisis Negation","Negación de Crisis","Négation de crise","Krisennegation","Negação de Crise","Negazione della Crisi","Отрицание Кризиса","危机否定","クライシスネゲーション","위기 부정","危機否定"],
+[650,"CQC Enthusiast","Entusiasta del combate CC","Passionné du combat rapproché","CQC-Enthusiast","Entusiasta de Combate","Appassionato del Corpo a Corpo","Энтузиаст Ближнего Боя","近身格斗爱好者","近接攻撃マニア","CQC 매니아","近身格鬥愛好者"],
+[651,"Combo Demon","Demonio combinado","Combo du démon","Comboteufel","Demônio do Combo","Demone delle Combo","Комбо-Демон","组合恶魔","コンボデーモン","콤보 데몬","組合惡魔"],
+[652,"Zephyr","Céfiro","Zéphyr","","Zéfiro","Zefiro","Зефир","轻风臂甲","そよ風","제피르","輕風臂甲"],
+[653,"Secret Techniques","Técnicas secretas","Techniques secrètes","Geheimtechniken","Técnicas Secretas","Tecniche Segrete","Секретные Техники","秘技","秘技","비밀 테크닉","秘技"],
+[654,"Surging Lubricant","Lubricante emergente","Lubrifiant en surpression","Sprudelnder Schmierstoff","Lubrificante Acentuado","Lubrificante di Sovraccarico","Колеблющаяся Смазка","涌动念珠","サージング・ルブリカント","소용돌이치는  루브리칸트","湧動念珠"],
+[655,"Pressure Strikes","Golpes de presión","Coups de pression","Druckschläge","Golpes de Pressão","Colpi di Pressione","Сдавливающие Удары","增压打击","プレッシャーストライク","압박공격","增壓打擊"],
+[675,"High Velocity","Alta velocidad","Haute vélocité","Hochgeschwindigkeit","Alta Velocidade","Alta Velocità","Высокая Скорость","高速","高速","빠른 속도","高速"],
+[676,"Power Purist","Purista del poder","Puriste du pouvoir","Kraftpurist","Purista de Poder","Purista del Potere","Перфекционист Силы","纯粹超能","パワー純粋主義","파워 퓨리스트","純粹超能"],
+[677,"Vibrodecay","Deterioro del poder","Déclin de puissance","Kraftabfall","Vibrodecadência","Vibrodecadimento","Виброразложение","振动衰减","バイブロディケイ","비브로데케이","振動衰減"],
+[678,"Marksman's Might","Poderío del tirador","Puissance du tireur d'élite","Schützenmacht","Poder do Atirador","Potenza del Tiratore","Снайперская Мощь","射手之力","名射手の力","마크맨의 마이트","射手之力"],
+[679,"Beam Enthusiast","Entusiasta del rayo","Passionné de faisceaux","Strahlenschwärmer","Entusiasta de Disparos","Appassionato di Raggi","Энтузиаст Лучей","光束爱好者","ビームマニア","빈 엔투시아스트","光束愛好者"],
+[680,"Heavy Juice","Jugo pesado","Jus intense","Voll im Saft","Suco Forte","Corrente Pesante","Тяжелый Сок","过量充能","ヘビージュース","헤비주스","過量充能"],
+[681,"Li'l Hoot","Pequeño grito","P'tit Huée","Klein-Hoot","Pruzinho","Piccolo Urlo","Малыш Хут","小猫头鹰","リトル・フート","릴 훗","小貓頭鷹"],
+[682,"Penance","Penitencia","Pénitence","Buße","Penitência","Penitenza","Раскаяние","赎罪忏悔","贖罪","속죄","贖罪懺悔"],
+[683,"Facesmasher","Aplastador de caras","Démolisseur de visage","Gesichtszerschmetterer","Esmagador de Faces","Spaccamuso","Врагодав","破相拳","フェイススマッシャー","페이스매셔","破相拳"],
+[684,"Grooving Pulsar","Púlsar estriado","Pulsation","Groovender Pulsar","Batida Pulsante","Pulsar Armoniosa","Качёвый пульсар","同音共振","グルーヴィングパルサー","그루빙 펄사","同音共振"],
+[685,"Vital Crystal","Cristal vital","Cristal vital","Vitalkristall","Cristal Vital","Cristallo vitale","Жизненный кристалл","生命水晶","バイタルクリスタル","바이탈 크리스탈","生命水晶"],
+[687,"Time Anchor","","Ancre temporelle","","Âncora do tempo","","","时间锚点","タイムアンカー","","時間錨點"],
+[688,"Chronopointer","","Chronopointeur","","Cronoapontador","","","时间指针","クロノポインター","","時間指針"],
+[689,"Hoot's Hourglass","","Sablier de Huée","","Ampulheta de Pru","","","枭的沙漏","フートの砂時計","","梟的沙漏"],
+[690,"Kinetic Destructor","Destructor cinético","Destructeur cinétique","Kinetischer Zerstörer","Destruidor Cinético","Distruttore cinetico","Кинетический разрушитель","动能破坏者","キネティックディストラクター","키네틱 디스트럭터","動能破壞者"],
+[691,"Bounding Blaster","Dinamitero saltarín","Tir sauté","Hüpfender Sprenger","Lançador de Saltos","Blaster rimbalzante","Прыгающий бластер","跳跃冲击","バウンディングブラスター","바운딩 블라스터","跳躍衝擊"],
+[692,"Graceful Strikes","Ataques elegantes","Frappes gracieuses","Elegante Schläge","Golpes Graciosos","Colpi di grazia","Изящные удары","优雅击打","グレイスフルストライク","우아한 일격","優雅擊打"],
+[693,"Vibroharvester","Vibrocosechadora","Vibrohévicide","Vibro-Sammler","Vibroceifeiro","Vibroraccoglitore","Виброкосилка","能量收割机","バイブロハーベスター","전력 수집기","能量收割機"],
+[695,"Scrapbits","Bits de chatarra","Déchets","","Pedaços de Sucata","Rottame","Клочки","废料","スクラップ","스크랩비트","廢料"],
+[725,"Bashing Dash","Embestida Aplastante","Ruée fracassante","Prügelnder Sprint","Impulso Pancada","Dashing Dash","Беспощадный рывок","冲刺猛击","バッシングダッシュ","때려서 대시","衝刺猛擊"],
+[726,"Glory Enjoyer","Disfrutador de Gloria","Amateur de Gloire","Ruhmliebhaber","Apreciador da Glória","Amante della Gloria","Наслаждайтесь Славой","荣耀享受者","栄光を受けし者","영광을 즐기는 자","榮耀享受者"],
+[727,"Core Protector","Protector de Núcleo","Protecteur de Cœur","Kernbeschützer","Núcleo Protetor","Protettore del Nucleo","Защитник ядра","核心保护者","コアプロテクター","코어 보호자","核心保護者"],
+[728,"Core Aggressor","Agresor de Núcleo","Agresseur de Cœur","Kernaggressor","Núcleo Agressor","Aggressore del Nucleo","Агрессор ядра","核心攻击者","コアアグレッサー","코어 어그레서","核心攻擊者"],
+[729,"Core Collector","Recolector de Núcleo","Collectionneur de Cœur","Kernsammler","Coletor de Núcleo","Raccoglitore del Nucleo","Коллектор ядра","核心收集者","コアコレクター","코어 수집가","核心收集者"],
+[730,"Efficient Attacker","Atacante Eficiente","Attaquant efficace","Effizienter Angreifer","Atacante eficiente","Attaccante efficiente","Эффективный атакующий","高效攻击者","効率的アタッカー","효율적인 공격자","高效攻擊者"],
+[731,"Power Dasher","Embestidor de Poder","Ruée de puissance","Power Sprinter","Impulsionador Poderoso","","Силовой рывок","冲刺充能器","パワーダッシャー","파워 대셔","衝刺充能器"],
+[732,"Vital Scrapper","Desguazador Vital","Ferrailleur vital","Vitaler Schrotter","Sucateador Vital","Riciclatore vitale","Важный сборщик","生命扫描仪","バイタルスクラッパー","생명력 스크래퍼","生命掃描器"],
+[733,"Energized Scrapper","Desguazador Energizado","Ferrailleur énergisé","Energetischer Schrotter","Sucateador Energizado","Riciclatore energetico","Оживленный сборщик","能量扫描仪","エネルギースクラッパー","에너자이즈드 스크래퍼","能量掃描器"],
+[734,"Efficient Restorer","Restaurador Eficiente","Restaurateur efficace","Effizienter Restaurator","Restaurador Eficiente","Ripristinatore efficiente","Эффективный восстановитель","高效修复器","効率的リストアラー","효율적인 회복자","高效修復器"],
+[735,"Corogel","","","Korogel","Nuclegel","","Корогель","核心凝胶","コロジェル","코로젤","核心凝膠"],
+[736,"Friendogel","Amigogel","","Freundogel","Amigogel","","Другогель","随从凝胶","フレンドジェル","프렌도젤","隨從凝膠"],
+[737,"Triplicate Spirits","Espíritus Triplicados","Spirits triplés","Dreifache Geister","Espíritos Triplicados","Spiriti triplicati","Тройные Духи","三重分裂","トリプルスピリット","삼중 영혼","三重分裂"],
+[738,"Value Detector","Detector de Valor","Détecteur de valeur","Wertdetektor","Detector de Valor","Rilevatore di valore","Детектор ценностей","价值探测器","バリューディテクター","가치 감지기","價值探測器"],
+[739,"Glorious Convocation","Convocatoria Gloriosa","Convocation glorieuse","Herrliche Beschwörung","Convocação Gloriosa","Convocazione gloriosa","Славное Созывание","光荣使命","栄光の召集","영광스러운 소집","光榮使命"],
+[740,"Unspeakable Act","","","","","","","","","",""],
+[741,"Glorious Production","","","","","","","","","",""],
+[742,"Deadly Momentum","Momento Mortal","Momentum mortel","Tödlicher Schwung","Ímpeto Mortal","Momentum mortale","Смертельная Инерция","致命动力","死のモメンタム","치명적인 모멘텀","致命動力"],
+[743,"Riotous Bulwark","","","","","","","","","",""],
+[744,"Armoreal Pod","Cápsula de Armoreal","","Armoreal-Pod","Casulo de Armadura","Guscio Armoreal","Бронепод","装甲舱","アーモリアルポッド","아머리얼 팟","裝甲艙"],
+[745,"Decorative Plating","Placas Decorativas","Plaques décoratives","Dekorative Panzerung","Blindagem Decorativa","Piastratura decorativa","Декоративная обшивка","电镀装饰","装飾プレーティング","장식용 판막","電鍍裝飾"],
+[746,"High Roller","Gran Apostador","Joueur à gros enjeu","","Alto Apostador","Grande Giocatore","Высокий ставщик","高级摇奖机","ハイローラー","하이 롤러","高級搖獎機"],
+[747,"It's Egg!","¡Es un Huevo!","C'est un œuf !","Es ist ein Ei!","É Ovo!","È un uovo!","Это Яйцо!","是个蛋！","卵だ！","그것은 달걀입니다!","是個蛋！"],
+[748,"Unstable Defense","Defensa Inestable","Défense instable","Instabile Verteidigung","Defesa Instável","Difesa instabile","Неустойчивая Защита","不稳定防御","不安定な防御","불안정한 방어","不穩定防禦"],
+[750,"Force","Fuerza","","Kraft","Força","Forza","Сила","蛮力","フォース","힘","蠻力"],
+[751,"Sagelens","Lentesabio","Sagelentille","Zaubererbrille","Lentes Sábias","Magocchiali","Очки мудреца","超能之手","セイジレンズ","세이지렌즈","超能之手"],
+[752,"Clover","Trébol","Trèfle","Klee","Trevo","Trifoglio","Клевер","三叶草庇佑","クローバー","클로버","三葉草"],
+[753,"Nutfinder","Buscatuercas","Chasseur de boulon","Nietenfinder","Buscador de Parafusos","Trovabulloni","Гайкоискатель","螺钉增幅器","ナットファインダー","너트파인더","螺釘增幅器"],
+[754,"Core","Tronco","Noyau","Körper","Núcleo","Torso","Часть тела","核心","コア","코어","核心"],
+[755,"Hysteria","Histeria","Hystérie","Hysterie","Histeria","Isteria","Истерия","臆想","ヒステリア","히스테리아","臆想"],
+[756,"Mender","Reparador","Mendiant","Heiler","Remendador","Riparatore","Ремонтник","修理工","メンダー","수리공","修理工"],
+[757,"Everfont","Fuente eterna","","","Fonte Eterna","EverFont","Вечный источник","永恒洗礼","エバーフォント","에버폰트","永恆洗禮"],
+[758,"Grab Bag","Caja sorpresa","Sac de survie","Tasche schnappen","Caixa Surpresa","Pesca a sorpresa","Сумколов","购物袋","福袋","뽑기 상자","購物袋"],
+[759,"Archive","Archivo","","Archiv","Arquivo","Archivio","Архив","档案库","アーカイブ","기록 보관소","檔案庫"],
+[760,"Utilifier MAX","Utilizador MÁX.","","Verwerter MAX","Utilizador MAX","Utilizzatore MAX","Утилита МАКС","转换器MAX","ユーティリファイアMAX","유틸러파이어 맥스","轉換器MAX"],
+[761,"Gears of Industry","Engranajes de la industria","Rouages de l'industrie","Zahnräder der Industrie","Engrenagens da Indústria","Ingranaggi dell'industria","Шестерни промышленности","工业齿轮","工業の歯車","기어 오브 인더스트리","工業齒輪"],
+[762,"Market Fluctuations","Fluctuaciones del mercado","Fluctuations du marché","Marktschwankungen","Flutuações do Mercado","Fluttuazioni di mercato","Колебания рынка","市场波动","市価変動","시장 변동","市場波動"],
+[763,"Grey Goo","Baba gris","Gelée grise","Grauer Glibber","Substância cinza","","Серая слизь","灰胶","グレースライム","","灰膠"],
+[764,"Focused Repair","Reparación concentrada","Réparation ciblée","Gezielte Reparatur","Reparo Focado","Riparazione mirata","Целенаправленный ремонт","重点修复","集中回復","집중 수리","重點修復"],
+[765,"Elliecare","","","","Cura-Ellie","","Элликер","艾莉康健","エリーケア","엘리케어","艾莉康健"],
+[766,"Healing Flair","Capacidad curativa","Flair de guérison","Heilendes Ambiente","Toque de Cura","Fascino curativo","Исцеляющее чутье","治疗天赋","ヒーリングフレア","힐링 플레어","治療天賦"],
+[767,"Mobility Repositioner","Reposicionador de movilidad","Repositionneur de mobilité","Mobilität Repositionierer","Reposicionador de Mobilidade","Riposizionatore di mobilità","Преобразователь мобильности","移动定位器","モビリティ・リポジショナー","이동성 재배치기","移動定位器"],
+[768,"Vibrodevourer","Vibrodevorador","Vibrodévoreur","","Vibrodevorador","Vibrodivoratore","Вибропоглотитель","振动吞噬者","バイブロデバウアー","바이브로드바우어","振動吞噬者"],
+[769,"Final Bargain","Negociación final","Affaire finale","Endgültige Verhandlung","Negociação Final","Ultimo affare","Последняя сделка","最终谈判","ファイナルバーゲン","최후의 교섭","最終談判"],
+[770,"Vital Gambit","Gambito vital","Manœuvre vitale","Lebenswichtiges Spiel","Jogada Vital","Azzardo vitale","Жизненно важный гамбит","重要赌注","バイタルギャンビット","중요한 한 수","重要賭注"],
+[771,"Warping Waters","Aguas turbulentas","Eaux déformantes","Krümmende Gewässer","Águas Distorcidas","Acque deformanti","Деформирующиеся воды","翘曲水域","ワーピングウォーター","워핑 워터스","翹曲水域"],
+[772,"Stalwart Waters","Aguas tranquilas","Eaux vigoureuses","Unbeugsame Gewässer","Águas Poderosas","Acque solide","Стойкие воды","坚韧水域","ストールワートウォーター","스톨워트 워터스","堅韌水域"],
+[773,"Oops! All Refunds","¡Uy! Todos los reembolsos","Oups ! Tous remboursés","Huch! Alle Rückzahlungen","Ops! Todo Reembolso","Ops! Tutti i rimborsi","Ой! Все возвраты","哎呀！统统退款","おっと！全部返金だ！","이런! 모든 환불","哎呀！統統退款"],
+[774,"Burn for Glory","Arder por la gloria","Combustion pour la gloire","Für Ruhm brennen","Queimadura pela Glória","Brucia per la Gloria","Сгорание ради Славы","为荣耀而燃烧","栄光に燃えろ","영광의 상처","為榮耀而燃燒"],
+[775,"Crushing Hysteria","Histeria aplastante","Hystérie écrasante","Zermalmende Hysterie","Histeria Esmagadora","Isteria schiacciante","Сокрушительная истерия","易碎双倍福利","クラッシングヒステリア","크러싱 히스테리아","易碎雙倍福利"],
+[776,"Flaring Hysteria","Histeria ardiente","Hystérie brûlante","Auflodernde Hysterie","Histeria Explosiva","Isteria ardente","Жгучая истерия","爆裂双倍福利","フレアリングヒステリア","플레어링 히스테리아","爆裂雙倍福利"],
+[777,"Vexing Clover","Trébol molesto","Trèfle épineux","Zorniger Klee","Trevo Irritante","Trifoglio irritante","Тернистый клевер","烦恼四叶草","ヴェクシングクローバー","벡싱 클로버","煩惱四葉草"],
+[778,"Wincing Clover","Trébol fruncido","Trèfle grimaçant","Zuckender Klee","Trevo Estremecedor","Trifoglio sussultorio","Содрогающий клевер","畏缩三叶草","ウィンシングクローバー","윈싱 클로버","畏縮三葉草"],
+[779,"Kinghealer","Rey sanador","Roi guérisseur","Königsheiler","Rei Curandeiro","Reguaritore","Королевский целитель","神医","キングヒーラー","킹힐러","神醫"],
+[780,"Patchwork Overloader","Sobrecargador de parches","Surchargeur de mosaïque","Flickwerk-Überlader","Sobrecarrega de Fragmentos","Sovraccaricatore di patchwork","Перегрузчик пэчворка","拼图超载","パッチワークオーバーローダー","패치워크 오버로더","拼圖超載"],
+[781,"Patchwork Contract","Contrato de parches","Contrat de mosaïque","Flickwerk-Vertrag","Contrato de Fragmentos","Contratto patchwork","Контракт на пэчворк","拼图合约","パッチワークコントラクト","패치워크 계약","拼圖合約"],
+[782,"Consuming Stamina","Energía de consumo","Consommation d'endurance","Verzehrende Ausdauer","Consumo de Vigor","Consumo di resistenza","Потребительская стойкость","消耗体力","スタミナ消費","지구력 소모","消耗體力"],
+[783,"Consuming Habits","Hábitos de consumo","Habitudes de consommation","Verzehrende Gewohnheiten","Consumo de Hábitos","Abitudini di consumo","Потребительские привычки","消费习惯","消費習慣","소비 습관","消費習慣"],
+[784,"Blue Streak","Estela azul","Traînée bleue","Blauer Blitz","Vestígio Azul","Striscia blu","Синяя полоса","蓝色螺旋","ブルーストリーク","블루 스트릭","藍色螺旋"],
+[785,"Fresh Moves","Movimientos geniales","Nouveaux mouvements","Frische Züge","Movimentos Novos","Mosse fresche","Свежие движения","新姿势","フレッシュムーブ","프레시 무브","新姿勢"],
+[786,"Charging Force","Fuerza de carga","Force de charge","Aufladende Kraft","Força de Carregamento","Forza di carica","Сила зарядки","强化充能","チャージングフォース","돌격대","強化充能"],
+[787,"Autoloader","Cargador automático","Chargeur automatique","Autolader","Autocarregador","Caricatore automatico","Автозагрузчик","自动装载机","オートローダー","자동 로딩기","自動裝載機"],
+[788,"Earthmetal Plating","Blindaje de metal térreo","Plaques de métal de terre","Erdmetallpanzerung","Placa Terrestre","Cotta di metallo terrestre","Броня из земного металла","自然镀层","アースメタルプレーティング","토류금속 장갑","自然鍍層"],
+[789,"Patchwork Integrator","Integrador de mosaico","Intégrateur Mosaïque","Flickwerk-Integrator","Integrador de Fragmentos","Integratore Patchwork","Локальный интегратор","拼图整合器","パッチワークインテグレーター","패치워크 통합기","拼圖整合器"],
+[790,"Consuming Fury","Furia arrasadora","Furie consumante","Verzehrende Wut","Fúria Consumidora","Furia che consuma","Всепоглощающая ярость","暴怒","消耗する怒り","불태우는 격노","暴怒"],
+[791,"Kingseeker","Buscarreyes","Chercheroi","Königssucher","Seguidor de Reis","Cercatore di re","Искатель королей","寻王者","キングシーカー","보스상대기","尋王者"],
+[792,"Defiant Decree","Declaracion desafiante","Décret défiant","Frecher Erlass","Decreto Desafiador","Decreto ribelle","Дерзкий указ","挑衅者法令","不屈の命","도전의 칙령","挑釁者法令"],
+[793,"Violence Enhancer","Mejorador de violencia","Améliorateur de violence","Gewaltverstärker","Impulso de Violência","Intensificatore di violenza","Усилитель насилия","暴力增强器","バイオレンスエンハンサー","폭력 증강기","暴力增強器"],
+[794,"Uncharging Force","Fuerza sin carga","Force nonchargeante","Entladende Macht","Força Imutável","Forza scaricante","Неизменная сила","不插电","アンチャージングフォース","충전되지 않는 힘","不插電"],
+[795,"Blinding Hysteria","Histeria Cegadora","Hystérie aveuglante","Blendende Hysterie","Histeria Cegante","Isteria Accecante","Ослепляющая истерия","随机双倍福利","ブラインディングヒステリア","블라인딩 히스테리아","隨機雙倍福利"],
+[796,"Solution Gambler","Solucionador compulsivo","Parieur de solutions","Spielsüchtig","Apostador Solução","Scommettitore di soluzioni","Игрок с решениями","赌徒的手段","ソリューションギャンブラー","솔루션 갬블러","賭徒的手段"],
+[797,"Grey Goo","Sustancia gris","Boue grise","Grauer Klebstoff","Gosma Cinza","Goo grigio","Серая слизь","灰胶（原型）","グレースライム","그레이 구","灰膠（原型）"],
+[798,"The One and Only","El inigualable","Le seul et unique","Der absolut einzige","O único","Il solo e unico","Единственный и неповторимый","独一无二","唯一無二","유일무이","獨一無二"],
+[800,"Debilitating","Debilitante","Débilitant","lähmend","Debilitante","Debilitante","Изнуренный","衰弱","衰弱","약화시키는","衰弱"],
+[801,"Defiant","Desafiante","Défiant","Herausfordernd","Desafiador","Insolente","Непреклонный","挑衅","不屈","반항하는","挑釁"],
+[802,"Famished","Hambriento","Affamé","Verhungert","Faminto","Affamato","Голодный","饥荒","飢餓","굶주린","饑荒"],
+[803,"Powerless","Impotente","Impuissant","Kraftlos","Sem força","Impotente","Бессильный","无力","パワーレス","무력한","無力"],
+[804,"Noodly","Enclenque","Nouille","Nudelig","Fracote","Deboluccio","Лапша","虚弱","ヌードル","지친","虛弱"],
+[805,"Outcast","Paria","Proscrit","Geächteter","Renegado","Reietto","Изгой","逐客令","のけ者","추방된","逐客令"],
+[806,"Immaterial","Inmaterial","Immatériel","Immateriell","Incorpóreo","Immateriale","Нематериальный","无形","非物質","무형의","無形"],
+[807,"Uncharging","Descargador","Déchargeant","Nicht aufladend","Descarregante","In fase di scaricamento","Разряженный","断电","アンチャージ","충전되지 않는","斷電"],
+[808,"Stoic","Estoico","Stoïque","Stoisch","Estóico","Stoico","Стоический","克制","ストイック","금욕주의의","克制"],
+[809,"Fragile","Frágil","","Zerbrechlich","Frágil","","Хрупкий","脆弱","脆弱","허약한","脆弱"],
+[810,"Purifying","Purificador","Purifiant","Reinigend","Purificante","Purificante","Очищающий","净化","浄化","정화하는","淨化"],
+[811,"Thieving","Ladrón","Voleur","Klauend","Furto","Ladro","Крадущий","偷盗","泥棒","절도의","偷盜"],
+[812,"Edges of Madness","Bordes de la locura","Sommets de la Folie","Am Rand des Wahnsinns","Limites da Loucura","Ai confini della follia","Края безумия","疯狂边缘","狂気の果て","광기의 날","瘋狂邊緣"],
+[813,"Final Shell","Armadura terminal","Carapace finale","Letzte Hülle","Casca Final","Corazza finale","Последний щит","终极外壳","ファイナルシェル","마지막 외피","終極外殼"],
+[814,"Purifying Waters","Aguas purificadoras","Eaux Purifiantes","Reinigendes Wasser","Águas Purificadoras","Acque Purificanti","Очищающие воды","净化之水","浄化の水","정화수","淨化之水"],
+[815,"Contractor Beta","Contratista beta","Contractuel bêta","Auftragnehmer Beta","Contratante Beta","Costruttore beta","Бета-подрядчик","契约者Beta","コントラクターベータ","하청업자 베타","契約者Beta"],
+[816,"Zookeeper's Burden","Carga del guardazoo","Fardeau du gardien de zoo","Tierpflegers Last","Fardo do Domador","Fardello del guardiano dello zoo","Бремя смотрителя зоопарка","动物管理员的负担","飼育係の責務","사육사의 짐","動物管理員的負擔"],
+[817,"Symbol of Submission","","","","","","","","","",""],
+[818,"Symbol of Peace","","","","","","","","","",""],
+[819,"Best Friend","Mejor Amigo","Meilleur ami","Bester Freund","Melhor Amigo","Miglior amico","Лучший Друг","挚友","ベストフレンド","가장 친한 친구","摯友"],
+[820,"Tick, Tock","Tic, Tac","Tic, Tac","","Tique-taque","","Тик, Так","嘀嗒嘀嗒","チックトック","틱, 톡","滴答滴答"],
+[821,"Brittle Guard","Guardia Quebradiza","Garde fragile","Brüchige Verteidigung","Guarda Frágil","Guardia fragile","Хрупкая Защита","脆弱守卫","脆いガード","깨지기 쉬운 가드","脆弱守衛"],
+[822,"Madness Fountain","Fuente de Locura","Fontaine de la folie","Fontäne des Wahnsinns","Fonte da Loucura","Fontana della Follia","Фонтан Безумия","疯狂之泉","狂気の泉","광기의 분수","瘋狂之泉"],
+[823,"Rage Insurance","Seguro de Rabia","Assurance colère","Wutanfallversicherung","Seguro de Raiva","Assicurazione rabbia","Страхование от Ярости","愤怒保险","激怒保険","분노 보험","憤怒保險"],
+[824,"Infantry Unit","Unidad de Infantería","Unité d'infanterie","Infanterie-Einheit","Unidade de Infantaria","Unità di Fanteria","Пехотный Юнит","步兵单位","歩兵部隊","보병 부대","步兵單位"],
+[825,"Inflation, Man","Inflación, Hombre","Inflation, mec","Inflation, Mann","Inflação, Cara","Inflazione, Uomo","Инфляция, Мужик","通货膨胀，老兄","インフレだぜ","인플레이션, 친구","通脹，伙計"],
+[826,"Trust Fund","Fondo Fiduciario","Fonds de réserve","Treuhandfonds","Fundo Fiduciário","Fondo Fiduciario","Трастовый Фонд","信托基金","信託ファンド","신탁 기금","信託基金"],
+[850,"datalore received","","","","Dados de História Recibidos","nuovi dati ricevuti","","收到数据条目","","","收到資料條目"],
+[851,"Armor Capsule","Cápsula de armadura","Capsule d’armure","Panzerungskapsel","Cápsula de Armadura","Capsula corazza","Защитная мембрана","护甲胶囊","アーマーカプセル","방어구 캡슐","護甲膠囊"],
+[852,"Potentia Fragments","Fragmentos de Potentia","Fragments de Potentia","Potentia-Fragmente","Fragmentos de Potência","Frammenti di potentia","Фрагменты потенциала","潜能碎片","ポテンシアのかけら","포텐시아 파편","潛能碎片"],
+[853,"Titan Shards","Fragmentos de titán","Éclats de titan","Titan-Splitter","Fragmentos de Titã","Frammenti di Titano","Титановые осколки","泰坦碎片","巨人のかけら","타이탄 조각","泰坦碎片"],
+[865,"Armatort's Shell","Coraza de Armatort","Carapace d’Armatort","Armatorts Hülle","Casca de Armatort","Corazza di Armatort","Панцирь Арматорта","龟之壳","アーマトート・シェル","아마토트의 외피","龜之殼"],
+[866,"Oxjack's Guile","Astucia de Ultrabuey","Ruse d'Oxjack","Oxjacks List","Astúcia de Oxjack","Astuzia di Oxjack","Коварство Быка","牛之灵","オックスジャックの策略","옥스잭의 위장","牛之靈"],
+[867,"Dracopent's Pride","Orgullo de Dragopent","Fierté de Dracopent","Dracopents Stolz","Orgulho de Dracopent","Orgoglio di Dracopent","Гордость Дракона","龙之傲","ドラコペントの自尊心","드라코펜트의 긍지","龍之傲"],
+[868,"Owlhawk's Reign","Reinado de Buhalcón","Règne d'Hibaigle","Owlhawks Herrschaft","Reino de Owlhawk","Regno di Owlhawk","Господство Совоястреба","枭之治","アウルホークの支配","아울호크의 통치","梟之治"],
+[869,"Armatort's Dome","Domo de Armatort","Dôme d'Armatort","Armatorts Kuppel","Redoma de Armatort","Elmo di Armatort","Купол Арматорта","龟之项","アーマトートのドーム","아마토트의 반구","龜之項"],
+[870,"Oxjack's Ken","Ingenio de Ultrabuey","Savoir d’Oxjack","Oxjacks Ken","Visão de Oxjack","Ingegnosità di Oxjack","Кругозор Быка","牛之眼","オックスジャックの知恵","옥스잭의 은신처","牛之眼"],
+[871,"Dracopent's Fang","Colmillo de Dragopent","Crocs de Dracopent","Dracopents Reißzahn","Presa de Dracopent","Zanna di Dracopent","Клык Дракона","龙之牙","ドラコペントの牙","드라코펜트의 송곳니","龍之牙"],
+[872,"Owlhawk's Focus","Foco de Buhalcón","Concentration d'Hibaigle","Owlhawks Fokus","Foco de Owlhawk","Raccoglimento di Owlhawk","Концентрация Совоястреба","枭之精","アウルホークの集中","아울호크의 집중","梟之精"],
+[873,"Armatort's Momentum","Impulso de Armatort","Élan d’Armatort","Armatorts Momentum","Ímpeto de Armatort","Impeto di Armatort","Импульс Арматорта","龟之势","アーマトートの勢い","아마토트의 추진력","龜之勢"],
+[874,"Oxjack's Blitz","Estampida de Ultrabuey","Blitz d’Oxjack","Oxjacks Blitz","Ataque de Oxjack","Incursione di Oxjack","Блиц Быка","牛之厉","オックスジャックの急襲","옥스잭의 공세","牛之厲"],
+[875,"Dracopent's Bound","Salto de Dragopent","Bonds de Dracopent","Dracopents Satz","Salto de Dracopent","Balzo di Dracopent","Прыжок Дракона","龙之跃","ドラコペントの躍動","드라코펜트의 경계","龍之躍"],
+[876,"Owlhawk's Feather","Pluma de Buhalcón","Plume d'Hibaigle","Owlhawks Feder","Pena de Owlhawk","Piuma di Owlhawk","Перо Совоястреба","枭之羽","アウルホークの羽根","아울호크의 깃털","梟之羽"],
+[877,"Armatort's Pound","Puño de Armatort","Poing d’Armatort","Armatorts Pfund","Ofensiva de Armatort","Maglio di Armatort","Тряска Арматорта","龟之拳","アーマトートの猛攻","아마토트의 주먹","龜之拳"],
+[878,"Oxjack's Fury","Furia de Ultrabuey","Furie d’Oxjack","Oxjacks Wut","Fúria de Oxjack","Furia di Oxjack","Ярость Быка","牛之怒","オックスジャックの憤怒","옥스잭의 격노","牛之怒"],
+[879,"Dracopent's Claw","Zarpa de Dragopent","Griffe de Dracopent","Dracopents Klaue","Garra de Dracopent","Chela di Dracopent","Коготь Дракона","龙之爪","ドラコペントの鉤爪","드라코펜트의 발톱","龍之爪"],
+[880,"Owlhawk's Talon","Garra de Buhalcón","Serre d'Hibaigle","Owlhawks Kralle","Unha de Owlhawk","Artiglio di Owlhawk","Коготь Совоястреба","枭之爪","アウルホークの鉤爪","아울호크의 갈퀴","梟之爪"],
+[881,"Armatort's Wish","Deseo de Armatort","Vœu de Armatort","Armatorts Wunsch","Desejo de Armatort","Desiderio di Armatort","Желание Armatort","龟之愿","Armatortの望み","Armatort의 소원","龜之願"],
+[882,"Oxjack's Wish","Deseo de Oxjack","Vœu de Oxjack","Oxjacks Wunsch","Desejo de Oxjack","Desiderio di Oxjack","Желание Oxjack","牛之愿","Oxjackの望み","Oxjack의 소원","牛之願"],
+[883,"Dracopent's Wish","Deseo de Dracopent","Vœu de Dracopent","Dracopents Wunsch","Desejo de Dracopent","Desiderio di Dracopent","Желание Dracopent","龙之愿","Dracopentの望み","Dracopent의 소원","龍之願"],
+[884,"Owlhawk's Wish","Deseo de Owlhawk","Vœu de Owlhawk","Owlhawks Wunsch","Desejo de Owlhawk","Desiderio di Owlhawk","Желание Owlhawk","枭之愿","Owlhawkの望み","Owlhawk의 소원","梟之願"],
+[885,"Harmony Circuit","Circuito armonioso","Circuit harmonie","Harmonieschaltkreis","Circuito de Harmonia","Circuito armonico","Схема гармонии","和谐电路","ハーモニーサーキット","하모니 회로","和諧電路"],
+[886,"Big Chunk","Segmento grande","Grose salle","Großer Brocken","Grande Naco","Blocco grande","Большой чанк","大模块","ビッグチャンク","큰 청크","大模組"],
+[887,"Vagrant's Yearn","El Anhelo del Vagabundo","Mélancolie du vagabond","Vagabunden-Sehnsuchtsgesang","Anseio do Errante","Desiderio del vagabondo","Тоска бродяги","流浪者之心","放浪者の憧れ","방랑자의 열망","流浪者之心"],
+[888,"Vagrant's Sonata","La Sonata del Vagabundo","Sonate du vagabond","Vagabunden-Sonate","Sonata do Errante","Sonata del vagabondo","Соната бродяги","流浪者之曲","放浪者のソナタ","방랑자의 소나타","流浪者之曲"],
+[889,"Vagrant's Waltz","El Vals del Vagabundo","Valse du vagabond","Vagabunden-Walzer","Valsa do Errante","Valzer del vagabondo","Вальс бродяги","流浪者之步","放浪者のワルツ","방랑자의 왈츠","流浪者之步"],
+[890,"Vagrant's Dissonance","La Disonancia del Vagabundo","Dissonance du vagabond","Vagabunden-Dissonanz","Dissonância do Errante","Dissonanza del vagabondo","Диссонанс бродяги","流浪者之剑","放浪者の不協和音","방랑자의 불협화음","流浪者之劍"],
+[891,"Zookeeper's Phalanx","La Falange del Vigilante","Phalange du gardien de zoo","Wildhüters Phalanx","Falange do Domador","Falange dell'addestratore","Фаланга дрессировщика","动物管理员的方阵","飼育係のファランクス","사육사의 밀집진","動物管理員的方陣"],
+[892,"Zookeeper's Command","El Comando del Vigilante","Commande du gardien de zoo","Wildhüters Kommando","Comando do Domador","Comando dell'addestratore","Команда дрессировщика","动物管理员的命令","飼育係の命令","사육사의 명령","動物管理員的命令"],
+[893,"Zookeeper's March","La Marcha del Vigilante","Marche du gardien de zoo","Wildhüters Marsch","Marcha do Domador","Marcia dell'addestratore","Марш дрессировщика","动物管理员的舞步","飼育係の行進","사육사의 행진","動物管理員的舞步"],
+[894,"Zookeeper's Wrath","La Ira del Vigilante","Colère du gardien de zoo","Wildhüters Zorn","Ira do Domador","Furia dell'addestratore","Гнев дрессировщика","动物管理员的愤怒","飼育係の怒り","사육사의 분노","動物管理員的憤怒"],
+[895,"Scrooge's Insurance","Seguro del tacaño","Assurance de Scrooge","Versicherung des Geizhalses","Seguro de Avaro","Assicurazione dell'avaro","Страховка Скряги","吝啬鬼的保险","守銭奴の保険","스크루지의 보험","吝嗇鬼的保險"],
+[896,"Scrooge's Bounty","Recompensa del tacaño","Récompense de Scrooge","Belohnung des Geizhalses","Recompensa de Avaro","Ricompensa dell'avaro","Щедрость Скряги","吝啬鬼的赏金","守銭奴の賞金","스크루지의 현상금","吝嗇鬼的賞金"],
+[897,"Scrooge's Bootstrap","Correa de bota del tacaño","Amorce de Scrooge","Stiefelriemen des Geizhalses","Proveito de Avaro","Ripartenza dell'avaro","Самозагрузка Скряги","吝啬鬼的靴带","守銭奴の底力","스크루지의 부트스트랩","吝嗇鬼的靴帶"],
+[898,"Scrooge's Wager","Apuesta del tacaño","Pari de Scrooge","Einsatz des Geizhalses","Aposta de Avaro","Scommessa dell'avaro","Ставка Скряги","吝啬鬼的赌注","守銭奴の賭け","스크루지의 내기","吝嗇鬼的賭注"],
+[899,"No Arms Aug","Sin ventaja de brazos","Aucune Amélioration de bras","Keine Arme-Verstärkung","Sem Augs de braços","Nessun aum. braccia","Нет улучшений для рук","无手臂装备","オーグなし（腕）","팔 강화 없음","無手臂裝備"],
+[900,"No Body Aug","Sin ventaja de cuerpo","Aucune Amélioration de corps","Keine Körper-Verstärkung","Sem Augs de corpo","Nessun aum. corpo","Нет улучшений для туловища","无身体装备","オーグなし（ボディ）","몸통 강화 없음","無身體裝備"],
+[901,"No Legs Aug","Sin ventaja de piernas","Aucune Amélioration de jambes","Keine Beine-Verstärkung","Sem Augs de pernas","Nessun aum. gambe","Нет улучшений для ног","无腿部装备","オーグなし（脚）","다리 강화 없음","無腿部裝備"],
+[902,"No Head Aug","Sin ventaja de cabeza","Aucune Amélioration de tête","Keine Kopf-Verstärkung","Sem Augs de cabeça","Nessun aum. testa","Нет улучшений для головы","无头部装备","オーグなし（頭）","머리 강화 없음","無頭部裝備"],
+[903,"Armatort, the Unstoppable","Armatort el imparable","Armatort, l’Inarrêtable","Armatort, der Unaufhaltsame","Armatort, o Imparável","Armatort, l'inarrestabile","Арматорт Непреклонный","勇者神龟","猛威のアーマトート","무적의 아마토트","勇者神龜"],
+[904,"Oxjack, the Flash","Ultrabuey el velocista","Oxjack, l’Éclair","Oxjack, der Blitz","Oxjack, o Clarão","Oxjack, il lesto","Бык Молниеносный","速者魔牛","閃光のオックスジャック","섬광의 옥스잭","速者魔牛"],
+[905,"Dracopent, the Foul","Dragopent el infame","Dracopent, l'Ignoble","Dracopent, die Verdorbene","Dracopent, o Sujo","Dracopent, lo scellerato","Дракон Нечестивый","邪者毒龙","不浄のドラコペント","부정의 드라코펜트","邪者毒龍"],
+[906,"Owlhawk, the Wise","Buhalcón el sabio","Hibaigle, le Sage","Owlhawk, die Weise","Owlhawk, o Sábio","Owlhawk, il saggio","Совоястреб Мудрый","智者鹏枭","賢者アウルホーク","지혜의 아울호크","智者鵬梟"],
+[909,"Remnant of Flame","Remanente de llama","Vestige de la flamme","Flammenrelikt","Remanescente da Chama","Traccia di Fiamma","Остаток пламени","炎之遗","炎の名残り","불꽃의 잔재","炎之遺"],
+[910,"Remnant of Sound","Remanente de sonido","Vestige du son","Klangrelikt","Remanescente do Som","Traccia di Suono","Отголосок звука","声之遗","音の名残り","소리의 잔재","聲之遺"],
+[911,"Remnant of Time","Remanente de tiempo","Vestige du temps","Zeitrelikt","Remanescente do Tempo","Traccia di Tempo","Остаток времени","时之遗","時の名残り","시간의 잔재","時之遺"],
+[912,"Remnant of Wind","Remanente de viento","Vestige du vent","Windrelikt","Remanescente do Vento","Traccia di Vento","Остаток ветра","风之遗","風の名残り","바람의 잔재","風之遺"],
+[913,"Remnant of Spirit","Remanente de espíritu","Vestige de l’esprit","Geistesrelikt","Remanescente do Espírito","Traccia di Spirito","Остаток духа","魂之遗","魂の名残り","영혼의 잔재","魂之遺"],
+[914,"Remnant of Kindness","Resto de bondad","Vestige de la bonté","Güterelikt","Remanescente da Bondade","Traccia di Gentilezza","Остаток доброты","善之遗","優しさの名残り","친절의 잔재","善之遺"],
+[915,"Remnant of Determination","Remanente de Determinación","Vestige de la détermination","Entschlossenheitsrelikt","Remanescente da Determinação","Traccia di Determinazione","Остаток решимости","决之遗","決意の名残り","결의의 잔재","決之遺"],
+[916,"Remnant of Sorrow","Remanente de dolor","Vestige du chagrin","Gramrelikt","Remanescente da Mágoa","Traccia di Tristezza","Остаток печали","伤之遗","悲嘆の名残り","슬픔의 잔재","傷之遺"],
+[917,"Wild Mortar","Mortero salvaje","Mortier sauvage","Ruhiger Mörser","Morteiro Selvagem","Mortaio Feroce","Дикий миномет","狂野榴弹","ワイルドモーター","야생 박격포","狂野榴彈"],
+[918,"Serene Mortar","Mortero sereno","Mortier serein","Ruhiger Mörser","Morteiro Sereno","Mortaio Pacato","Тихая мортира","宁静榴弹","セレーンモーター","고요한 박격포","寧靜榴彈"],
+[920,"Crystal Chains","Cadenas de cristal","Chaînes de cristal","Kristallketten","Correntes de Cristal","Catene di Cristallo","Кристаллические цепочки","水晶链","クリスタルチェーン","크리스탈 사슬","水晶鏈"],
+[921,"Unyielding Wave","Ola Implacable","Vague inébranlable","Unnachgiebige Welle","Onda Obstinada","Onda Indomabile","Непреклонная волна","不屈之浪","不屈の波動","불굴의 파도","不屈之浪"],
+[923,"Metal Gear","Equipo de Metal","Engin métallique","Metallausrüstung","Engrenagem de Metal","Ingranaggio di Metallo","Железный механизм","合金装备","メタルギア","메탈 기어","合金裝備"],
+[924,"Disruptor Gear","Equipo Disruptor","Engin perturbateur","Disruptor-Ausrüstung","Engrenagem Disruptiva","Ingranaggio Disgregatore","Разрушительное снаряжение","破坏者装备","ディスラプターギア","디스럽터 기어","破壞者裝備"],
+[926,"Whirlspur","Remolino Espuela","Impulsion tourbillonnante","Wirbelsporn","Incentivo Rodopiante","Sperone a Vortice","Водоворот","漩涡","ワールスパー","소용돌이","漩渦"],
+[927,"Unending Whirl","Remolino Sin Fin","Tourbillon interminable","Unendlicher Wirbel","Turbilhão Interminável","Vortice Infinito","Бесконечный водоворот","无休止的旋转","アンエンディングワール","끝없는 소용돌이","無休止的旋轉"],
+[929,"Desperate Void","Vacío Desesperado","Vide désespéré","Hoffnungsloses Nichts","Vazio Desesperado","Vuoto Disperato","Отчаянная пустота","绝望虚空","デスパレートボイド","절망적인 공허","絕望虛空"],
+[930,"Efficient Void","Vacío Eficiente","Vide puissant","Effizientes Nichts","Vazio Eficiente","Vuoto Efficace","Эффективный вакуум","高效虚空","エフィシェントボイド","효율적인 공허","高效虛空"],
+[932,"Mirror Pulse","Pulso de Espejo","Impulsion miroir","Spiegelimpuls","Pulso de Espelho","Impulso a Specchio","Зеркальный пульс","镜像脉冲","ミラーパルス","미러 펄스","鏡像脈衝"],
+[933,"Pulse Engine","Motor de Pulsos","Générateur d’impulsions","Impulsmaschine","Motor de Pulso","Motore a Impulso","Импульсный двигатель","脉冲引擎","パルスエンジン","펄스 엔진","脈衝引擎"],
+[935,"Bouncing Bolt","Rayo Rebotador","Éclair rebondissant","Hüpfblitz","Raio Saltitante","Fulmine Rimbalzante","Отскакивающий болт","弹跳螺栓","バウンシングボルト","튀는 벼락","彈跳螺栓"],
+[936,"Supersonic Bolt","Rayo Supersónico","Éclair supersonique","Überschallblitz","Raio Supersônico","Fulmine Supersonico","Сверхзвуковой удар грома","超音速螺栓","スーパーソニックボルト","초음속 벼락","超音速螺栓"],
+[938,"Vicious Drone","Dron Imitador","Drone imitateur","Mimikdrohne","Drone Perverso","Drone Mimetico","Мимический дрон","凶恶无人机","ビシャスドローン","모방 드론","兇惡無人機"],
+[939,"Devoted Drone","Dron Devoto","Drone dévoué","Ergebene Drohne","Drone Dedicado","Drone Fedele","Преданный дрон","专注无人机","ディボーテッドドローン","헌신적인 드론","專注無人機"],
+[941,"Furious Ascent","Ascenso Furioso","Ascension furieuse","Rasender Aufstieg","Ascensão Furiosa","Ascesa Impetuosa","Яростный подъем","愤怒之跃","怒りの上昇","분노의 승천","憤怒之躍"],
+[942,"Redeemer's Ascent","Ascenso del Redentor","Ascension du rédempteur","Aufstieg des Erlösers","Ascensão do Redentor","Ascesa del Redentore","Восхождение Искупителя","救赎之跃","贖罪者の上昇","구속자의 승천","救贖之躍"],
+[944,"Mobile Shell","Caparazón Móvil","Carapace mobile","Mobile Hülle","Concha Móvel","Conchiglia Mobile","Мобильная оболочка","移动护罩","モバイルシェル","모바일 쉘","移動護罩"],
+[945,"Mirror Shell","Caparazón Espejo","Carapace miroir","Spiegelhülle","Concha Refletora","Conchiglia a Specchio","Зеркальная оболочка","镜像护罩","ミラーシェル","미러 쉘","鏡像護罩"],
+[947,"Severing Link","Unión Amputadora","Lien tranchant","Verknüpfungstrennung","Vínculo Dilacerante","Anello Mozzante","Ссылка на разрыв","利刃锁链","リンク切断","절단 링크","利刃鎖鏈"],
+[948,"Shield Link","Unión Protectora","Lien protecteur","Schildverknüpfung","Vínculo Protetor","Anello Protettivo","Ссылка на щит","护盾锁链","シールドリンク","실드 링크","護盾鎖鏈"],
+[950,"Stormherald","Heraldo de la Tormenta","Annonce-orage","Sturmbote","Arauto da Tempestade","Araldo della Tempesta","Вестник бури","风暴先驱","ストームヘラルド","스톰헤럴드","風暴先驅"],
+[951,"Raijin Engine","Motor Raijin","Générateur Raijin","Raijin-Maschine","Motor de Raijin","Motore Raijin","Двигатель Райджин","雷神引擎","雷神エンジン","라이진 엔진","雷神引擎"],
+[953,"Hungering Void","Vacío Hambriento","Vide affamé","Hungerndes Nichts","Vazio Faminto","Vuoto Affamato","Голодный вакуум","饥饿虚影","ハンガリングボイド","굶주린 공허","饑餓虛影"],
+[954,"Void Persistence","Persistencia del Vacío","Persistance du vide","Nichts-Beständigkeit","Persistência do Vazio","Persistenza del Vuoto","Стойкость вакуума","延续虚影","ボイド持続","공허의 지속성","延續虛影"],
+[956,"Geoshift","Geodesplazamiento","Géo-mouvement","Erdverschiebung","Geodeslocamento","Spostamento Terrestre","Геосдвиг","移形换影","ジオシフト","지오시프트","移形換影"],
+[957,"Shaded Strikes","Golpes Matizados","Frappes de l’ombre","Dunkle Schläge","Golpes das Sombras","Colpi Oscurati","Затененные удары","幻影打击","シェイドストライク","가려진 공습","幻影打擊"],
+[959,"Falling Star","Estrella Fugaz","Étoile filante","Sternschnuppe","Estrela Cadente","Stella Cadente","Падающая звезда","星陨","フォーリングスター","별똥별","星隕"],
+[960,"Astral Terminus","Final Astral","Terminus astral","Astral-Endpunkt","Terminal Astral","Termine Astrale","Астральный терминал","星之终结","アストラルターミナス","별의 종점","星之終結"],
+[962,"Sacred Minnow","Pescardo Sagrado","Vairon sacré","Heiliger Bitterfisch","Isca Sagrada","Pesciolino Sacro","Священный пескарь","神圣米诺","セイクリッドミノー","신성한 미노우","神聖米諾"],
+[963,"Enter the Void","Crear Vacío","Au cœur du vide","Tritt in das Nichts ein","Entrar no Vazio","Entrata nel Vuoto","Вход в вакуум","进入虚空","虚空に入る","공허 진입","進入虛空"],
+[965,"Saber Impulse","Sable Impulso","Impulsion de sabre","Säbelimpuls","Impulso do Sabre","Impulso Sciabola","Импульс сабли","剑刃回旋","セイバー・インパルス","세이버 임펄스","劍刃迴旋"],
+[966,"Resonant Saber","Sable Resonante","Sabre à résonance","Resonanzsäbel","Sabre Ressonante","Sciabola Risonante","Резонансная сабля","共振剑刃","レゾナントセイバー","레조넌트 세이버","共振劍刃"],
+[967,"Super Tonbo","","","Super-Tonbo","","","Супер-тонбо","超级蜻蛉切","スーパートンボ","슈퍼 톤보","超級蜻蛉切"],
+[968,"Deadly Precision","Precisión Letal","Précision mortelle","Tödliche Präzision","Precisão Mortal","Precisione Fatale","Смертельная точность","致命精准","デッドリープリシジョン","데들리 프리시젼","致命精准"],
+[969,"Wavethrower","Filo de Ciclo","Lanceur d'onde","","","Edge Rotante","","冲击投手","ウェーブスロワー","","衝擊投手"],
+[970,"Shock Actuator","Filo magnético","Actionneur de choc","","","Edge Magnetico","","冲击传动","ショックアクチュエーター","","衝擊傳動"],
+[971,"Effortless Blades","Filos espontáneos","Lames sans effort","Mühelose Klingen","Lâminas Incansáveis","Lame Senza Sforzo","Легкие клинки","无懈之刃","エフォートレスブレード","에포틀리스 블레이드","無懈之刃"],
+[972,"Phase Knives","Fase Cuchillos","Couteaux de phase","Phasenmesser","Facas Phase","Coltelli In Fase","Фазовые ножи","相位之刃","フェーズナイフ","페이즈 나이프","相位之刃"],
+[973,"Lingering Fist","Puño Persistente","Poing persistant","Verharrende Faust","Punho Persistente","Pugno Persistente","Затяжной кулак","凌厉之拳","リンガリングフィスト","링거링 피스트","淩厲之拳"],
+[974,"Rapid Fist","Puño rápido","Poing rapide","Schnelle Faust","Punho Rápido","Pugno Rapido","Скоростной кулак","疾速之拳","ラピッドフィスト","패티드 피스트","疾速之拳"],
+[975,"Cycling Edge","Filo de Ciclo","Bordure cyclique","Wechselschneide","Extremidade Cíclica","Edge Rotante","Вращающееся лезвие","循环边缘","サイクリングエッジ","사이클링 엣지","迴圈邊緣"],
+[976,"Magnetic Edge","Filo magnético","Bordure magnétique","Magnetschneide","Extremidade Magnética","Edge Magnetico","Магнитное лезвие","磁力边缘","マグネティックエッジ","마그네틱 엣지","磁力邊緣"],
+[977,"Lethal Evade","Escape Letal","Esquive mortelle","Tödliches Ausweichen","Evasão Letal","Elusione Letale","Смертельное уклонение","致命回避","リーザルイベイド","르탈 이베이드","致命回避"],
+[978,"Critical Blade","Filo Crucial","Lame critique","Kritische Klinge","Lâmina Crítica","Lama Critica","Критический клинок","暴击之刃","クリティカルブレード","크리티컬 블레이드","暴擊之刃"],
+[979,"Reaper's Call","Llamada de la Parca","L'appel du faucheur","Ruf des Sensenmanns","Chamado do Ceifador","Richiamo Del Mietitore","Зов Жнеца","死神召唤","リーパーズコール","리퍼스 콜","死神召喚"],
+[980,"Graceful Spinning","Rotatorio Grácil","Filage gracieux","Anmutiges Wirbeln","Giro Gracioso","Rotazione Aggraziata","Изящное вращение","优雅回旋","グレイスフルスピニング","그레이스풀 스피닝","優雅迴旋"],
+[981,"Chainbind","Encadenado","Enchaînement","Verkettung","Elo da Corrente","Incatenamento","Цепь","链式绑定","チェーンバインド","체인바인드","鏈式綁定"],
+[982,"Stylestrike","Golpe de estilo","Frappe Style","Stilschlag","Golpe de Estilo","Colpo Di Stile","Стильный удар","风格打击","スタイルストライク","스타일스트라이크","風格打擊"]
+];
+
+// ---- Interface text ----
+// Item names come from the game; the interface text below was translated for this editor.
+// {name} placeholders are filled in by t(). Missing entries fall back to English.
+const UI_TEXT = {
+  en: {
+    language: "Language",
+    tagline: "Runs entirely in your browser. Your save file never leaves your computer.",
+    step1: "1 · Load save file",
+    openBtn: "Open save file…",
+    backupBtn: "Download backup of original",
+    drop: "…or drag & drop {file} here",
+    fileHint: "The save file is usually at {path}. In Chrome and Edge, the dialog remembers that folder after the first time.",
+    loaded: "Loaded: {file} ({bytes} bytes)",
+    step2: "2 · Edit values",
+    ec: "Entropy level beaten",
+    shopItems: "Shop items",
+    sortBy: "Sort list by",
+    sortName: "Name",
+    sortId: "ID",
+    shopHint: "Click an item field and type part of an item name or ID. Pick with the mouse, or with ↑/↓ and Enter. Esc cancels. The number box shows the raw item ID. Advanced users can type an ID directly.",
+    step3: "3 · Save",
+    saveBtn: "Save…",
+    resetBtn: "Revert changes",
+    saveHintPicker: "A save dialog will open in the folder you loaded the file from. Choose the original file to overwrite it.",
+    saveHintDownload: "Your browser will download the edited file. Move it to {folder} and replace the old save file (keep a backup).",
+    shopItem: "Shop Item {n}",
+    searchPlaceholder: "Type to search…",
+    noMatches: "No matching items",
+    unknownItem: "Unknown item (#{id})",
+    rawId: "Raw item ID",
+    modified: "modified",
+    errTooSmall: "This save file is too small: it has {bytes} bytes, but at least {min} bytes are needed.",
+    latestOnly: "The editor only works with save files from the latest version of 30XX.",
+    olderSmaller: "Save files from older versions of the game are smaller and store their values at different positions, so they can't be edited here.",
+    errUnexpected: "This save file contains unexpected values.",
+    structureChanged: "If the game was updated recently, the save file structure may have changed and this version of the editor may no longer work with it.",
+    previousOpen: "The previously loaded file ({file}) is still open.",
+    errRead: "Could not read the file: {error}",
+    loadedOk: "Save file loaded.",
+    loadedUnknown: "Save file loaded. Note: unknown item ID(s) {ids} were kept as-is.",
+    errRange: "{field} must be a whole number from 0 to {max}.",
+    savedTo: "Saved to {file}.",
+    saveFallback: "Could not save directly ({error}). Downloading instead…",
+    downloaded: "Downloaded {file}. Move it to {folder} and replace the old file.",
+    reverted: "Changes reverted.",
+    fileType: "30XX save file",
+  },
+  es: {
+    language: "Idioma",
+    tagline: "Funciona completamente en tu navegador. Tu archivo de guardado nunca sale de tu ordenador.",
+    step1: "1 · Cargar archivo de guardado",
+    openBtn: "Abrir archivo de guardado…",
+    backupBtn: "Descargar copia de seguridad del original",
+    drop: "…o arrastra y suelta {file} aquí",
+    fileHint: "El archivo de guardado suele estar en {path}. En Chrome y Edge, el diálogo recuerda esa carpeta a partir de la primera vez.",
+    loaded: "Cargado: {file} ({bytes} bytes)",
+    step2: "2 · Editar valores",
+    ec: "Nivel de entropía superado",
+    shopItems: "Objetos de la tienda",
+    sortBy: "Ordenar lista por",
+    sortName: "Nombre",
+    sortId: "ID",
+    shopHint: "Haz clic en el campo de un objeto y escribe parte de su nombre o ID. Elige con el ratón, o con ↑/↓ y Enter. Esc cancela. La casilla numérica muestra el ID interno del objeto. Los usuarios avanzados pueden escribir un ID directamente.",
+    step3: "3 · Guardar",
+    saveBtn: "Guardar…",
+    resetBtn: "Deshacer cambios",
+    saveHintPicker: "Se abrirá un diálogo de guardado en la carpeta desde la que cargaste el archivo. Elige el archivo original para sobrescribirlo.",
+    saveHintDownload: "Tu navegador descargará el archivo editado. Muévelo a {folder} y reemplaza el archivo de guardado antiguo (conserva una copia de seguridad).",
+    shopItem: "Objeto de tienda {n}",
+    searchPlaceholder: "Escribe para buscar…",
+    noMatches: "No hay objetos que coincidan",
+    unknownItem: "Objeto desconocido (#{id})",
+    rawId: "ID interno del objeto",
+    modified: "modificado",
+    errTooSmall: "Este archivo de guardado es demasiado pequeño: tiene {bytes} bytes, pero se necesitan al menos {min} bytes.",
+    latestOnly: "El editor solo funciona con archivos de guardado de la versión más reciente de 30XX.",
+    olderSmaller: "Los archivos de guardado de versiones anteriores del juego son más pequeños y guardan sus valores en otras posiciones, así que no se pueden editar aquí.",
+    errUnexpected: "Este archivo de guardado contiene valores inesperados.",
+    structureChanged: "Si el juego se actualizó hace poco, es posible que la estructura del archivo de guardado haya cambiado y que esta versión del editor ya no funcione con él.",
+    previousOpen: "El archivo cargado anteriormente ({file}) sigue abierto.",
+    errRead: "No se pudo leer el archivo: {error}",
+    loadedOk: "Archivo de guardado cargado.",
+    loadedUnknown: "Archivo de guardado cargado. Nota: los ID de objeto desconocidos {ids} se han conservado tal cual.",
+    errRange: "{field} debe ser un número entero entre 0 y {max}.",
+    savedTo: "Guardado en {file}.",
+    saveFallback: "No se pudo guardar directamente ({error}). Se descargará en su lugar…",
+    downloaded: "{file} descargado. Muévelo a {folder} y reemplaza el archivo antiguo.",
+    reverted: "Cambios deshechos.",
+    fileType: "Archivo de guardado de 30XX",
+  },
+  fr: {
+    language: "Langue",
+    tagline: "Fonctionne entièrement dans votre navigateur. Votre fichier de sauvegarde ne quitte jamais votre ordinateur.",
+    step1: "1 · Charger la sauvegarde",
+    openBtn: "Ouvrir le fichier de sauvegarde…",
+    backupBtn: "Télécharger une copie de l'original",
+    drop: "…ou glissez-déposez {file} ici",
+    fileHint: "Le fichier de sauvegarde se trouve généralement dans {path}. Dans Chrome et Edge, la boîte de dialogue mémorise ce dossier après la première fois.",
+    loaded: "Chargé : {file} ({bytes} octets)",
+    step2: "2 · Modifier les valeurs",
+    ec: "Niveau d'entropie battu",
+    shopItems: "Objets de la boutique",
+    sortBy: "Trier la liste par",
+    sortName: "Nom",
+    sortId: "ID",
+    shopHint: "Cliquez sur le champ d'un objet et tapez une partie de son nom ou de son ID. Choisissez avec la souris, ou avec ↑/↓ et Entrée. Échap annule. La case numérique affiche l'ID brut de l'objet. Les utilisateurs avancés peuvent saisir un ID directement.",
+    step3: "3 · Enregistrer",
+    saveBtn: "Enregistrer…",
+    resetBtn: "Annuler les modifications",
+    saveHintPicker: "Une boîte de dialogue d'enregistrement s'ouvrira dans le dossier d'où vous avez chargé le fichier. Choisissez le fichier d'origine pour le remplacer.",
+    saveHintDownload: "Votre navigateur téléchargera le fichier modifié. Déplacez-le dans {folder} et remplacez l'ancien fichier de sauvegarde (gardez-en une copie).",
+    shopItem: "Objet de boutique {n}",
+    searchPlaceholder: "Tapez pour rechercher…",
+    noMatches: "Aucun objet correspondant",
+    unknownItem: "Objet inconnu (#{id})",
+    rawId: "ID brut de l'objet",
+    modified: "modifié",
+    errTooSmall: "Ce fichier de sauvegarde est trop petit : il fait {bytes} octets, mais il en faut au moins {min}.",
+    latestOnly: "L'éditeur ne fonctionne qu'avec les sauvegardes de la dernière version de 30XX.",
+    olderSmaller: "Les sauvegardes des anciennes versions du jeu sont plus petites et stockent leurs valeurs à d'autres positions ; elles ne peuvent donc pas être modifiées ici.",
+    errUnexpected: "Ce fichier de sauvegarde contient des valeurs inattendues.",
+    structureChanged: "Si le jeu a été mis à jour récemment, la structure du fichier de sauvegarde a peut-être changé et cette version de l'éditeur risque de ne plus fonctionner avec.",
+    previousOpen: "Le fichier chargé précédemment ({file}) est toujours ouvert.",
+    errRead: "Impossible de lire le fichier : {error}",
+    loadedOk: "Sauvegarde chargée.",
+    loadedUnknown: "Sauvegarde chargée. Remarque : les ID d'objets inconnus {ids} ont été conservés tels quels.",
+    errRange: "{field} doit être un nombre entier compris entre 0 et {max}.",
+    savedTo: "Enregistré dans {file}.",
+    saveFallback: "Impossible d'enregistrer directement ({error}). Téléchargement à la place…",
+    downloaded: "{file} téléchargé. Déplacez-le dans {folder} et remplacez l'ancien fichier.",
+    reverted: "Modifications annulées.",
+    fileType: "Sauvegarde 30XX",
+  },
+  de: {
+    language: "Sprache",
+    tagline: "Läuft komplett in deinem Browser. Deine Speicherdatei verlässt nie deinen Computer.",
+    step1: "1 · Speicherdatei laden",
+    openBtn: "Speicherdatei öffnen…",
+    backupBtn: "Backup des Originals herunterladen",
+    drop: "…oder {file} hierher ziehen",
+    fileHint: "Die Speicherdatei liegt normalerweise unter {path}. In Chrome und Edge merkt sich der Dialog diesen Ordner nach dem ersten Mal.",
+    loaded: "Geladen: {file} ({bytes} Bytes)",
+    step2: "2 · Werte bearbeiten",
+    ec: "Geschafftes Entropie-Level",
+    shopItems: "Shop-Gegenstände",
+    sortBy: "Liste sortieren nach",
+    sortName: "Name",
+    sortId: "ID",
+    shopHint: "Klicke in ein Gegenstandsfeld und tippe einen Teil des Namens oder der ID. Wähle mit der Maus oder mit ↑/↓ und Enter. Esc bricht ab. Das Zahlenfeld zeigt die rohe Gegenstands-ID. Fortgeschrittene können eine ID direkt eingeben.",
+    step3: "3 · Speichern",
+    saveBtn: "Speichern…",
+    resetBtn: "Änderungen verwerfen",
+    saveHintPicker: "Ein Speichern-Dialog öffnet sich in dem Ordner, aus dem du die Datei geladen hast. Wähle die Originaldatei, um sie zu überschreiben.",
+    saveHintDownload: "Dein Browser lädt die bearbeitete Datei herunter. Verschiebe sie nach {folder} und ersetze die alte Speicherdatei (behalte ein Backup).",
+    shopItem: "Shop-Gegenstand {n}",
+    searchPlaceholder: "Tippen zum Suchen…",
+    noMatches: "Keine passenden Gegenstände",
+    unknownItem: "Unbekannter Gegenstand (#{id})",
+    rawId: "Rohe Gegenstands-ID",
+    modified: "geändert",
+    errTooSmall: "Diese Speicherdatei ist zu klein: Sie hat {bytes} Bytes, benötigt werden aber mindestens {min} Bytes.",
+    latestOnly: "Der Editor funktioniert nur mit Speicherdateien der neuesten Version von 30XX.",
+    olderSmaller: "Speicherdateien älterer Spielversionen sind kleiner und speichern ihre Werte an anderen Stellen, daher können sie hier nicht bearbeitet werden.",
+    errUnexpected: "Diese Speicherdatei enthält unerwartete Werte.",
+    structureChanged: "Falls das Spiel kürzlich aktualisiert wurde, hat sich der Aufbau der Speicherdatei eventuell geändert und diese Version des Editors funktioniert damit möglicherweise nicht mehr.",
+    previousOpen: "Die zuvor geladene Datei ({file}) ist weiterhin geöffnet.",
+    errRead: "Die Datei konnte nicht gelesen werden: {error}",
+    loadedOk: "Speicherdatei geladen.",
+    loadedUnknown: "Speicherdatei geladen. Hinweis: Die unbekannten Gegenstands-IDs {ids} wurden unverändert übernommen.",
+    errRange: "{field} muss eine ganze Zahl von 0 bis {max} sein.",
+    savedTo: "Gespeichert als {file}.",
+    saveFallback: "Direktes Speichern nicht möglich ({error}). Die Datei wird stattdessen heruntergeladen…",
+    downloaded: "{file} heruntergeladen. Verschiebe die Datei nach {folder} und ersetze die alte Datei.",
+    reverted: "Änderungen verworfen.",
+    fileType: "30XX-Speicherdatei",
+  },
+  pt: {
+    language: "Idioma",
+    tagline: "Funciona inteiramente no seu navegador. Seu arquivo de salvamento nunca sai do seu computador.",
+    step1: "1 · Carregar arquivo de salvamento",
+    openBtn: "Abrir arquivo de salvamento…",
+    backupBtn: "Baixar cópia de segurança do original",
+    drop: "…ou arraste e solte {file} aqui",
+    fileHint: "O arquivo de salvamento normalmente fica em {path}. No Chrome e no Edge, a janela lembra essa pasta depois da primeira vez.",
+    loaded: "Carregado: {file} ({bytes} bytes)",
+    step2: "2 · Editar valores",
+    ec: "Nível de entropia vencido",
+    shopItems: "Itens da loja",
+    sortBy: "Ordenar lista por",
+    sortName: "Nome",
+    sortId: "ID",
+    shopHint: "Clique no campo de um item e digite parte do nome ou do ID. Escolha com o mouse ou com ↑/↓ e Enter. Esc cancela. A caixa numérica mostra o ID bruto do item. Usuários avançados podem digitar um ID diretamente.",
+    step3: "3 · Salvar",
+    saveBtn: "Salvar…",
+    resetBtn: "Desfazer alterações",
+    saveHintPicker: "Uma janela de salvamento será aberta na pasta de onde você carregou o arquivo. Escolha o arquivo original para substituí-lo.",
+    saveHintDownload: "Seu navegador vai baixar o arquivo editado. Mova-o para {folder} e substitua o arquivo de salvamento antigo (guarde uma cópia de segurança).",
+    shopItem: "Item da loja {n}",
+    searchPlaceholder: "Digite para pesquisar…",
+    noMatches: "Nenhum item encontrado",
+    unknownItem: "Item desconhecido (#{id})",
+    rawId: "ID bruto do item",
+    modified: "alterado",
+    errTooSmall: "Este arquivo de salvamento é pequeno demais: tem {bytes} bytes, mas são necessários pelo menos {min} bytes.",
+    latestOnly: "O editor só funciona com arquivos de salvamento da versão mais recente de 30XX.",
+    olderSmaller: "Arquivos de salvamento de versões anteriores do jogo são menores e guardam seus valores em outras posições, por isso não podem ser editados aqui.",
+    errUnexpected: "Este arquivo de salvamento contém valores inesperados.",
+    structureChanged: "Se o jogo foi atualizado recentemente, a estrutura do arquivo de salvamento pode ter mudado e esta versão do editor pode não funcionar mais com ele.",
+    previousOpen: "O arquivo carregado anteriormente ({file}) continua aberto.",
+    errRead: "Não foi possível ler o arquivo: {error}",
+    loadedOk: "Arquivo de salvamento carregado.",
+    loadedUnknown: "Arquivo de salvamento carregado. Observação: os IDs de itens desconhecidos {ids} foram mantidos como estão.",
+    errRange: "{field} deve ser um número inteiro de 0 a {max}.",
+    savedTo: "Salvo em {file}.",
+    saveFallback: "Não foi possível salvar diretamente ({error}). Baixando em vez disso…",
+    downloaded: "{file} baixado. Mova-o para {folder} e substitua o arquivo antigo.",
+    reverted: "Alterações desfeitas.",
+    fileType: "Arquivo de salvamento do 30XX",
+  },
+  it: {
+    language: "Lingua",
+    tagline: "Funziona interamente nel tuo browser. Il tuo file di salvataggio non lascia mai il tuo computer.",
+    step1: "1 · Carica il file di salvataggio",
+    openBtn: "Apri file di salvataggio…",
+    backupBtn: "Scarica un backup dell'originale",
+    drop: "…oppure trascina qui {file}",
+    fileHint: "Di solito il file di salvataggio si trova in {path}. In Chrome ed Edge, la finestra ricorda questa cartella dopo la prima volta.",
+    loaded: "Caricato: {file} ({bytes} byte)",
+    step2: "2 · Modifica i valori",
+    ec: "Livello di entropia superato",
+    shopItems: "Oggetti del negozio",
+    sortBy: "Ordina elenco per",
+    sortName: "Nome",
+    sortId: "ID",
+    shopHint: "Fai clic sul campo di un oggetto e digita parte del nome o dell'ID. Scegli con il mouse oppure con ↑/↓ e Invio. Esc annulla. La casella numerica mostra l'ID grezzo dell'oggetto. Gli utenti esperti possono digitare un ID direttamente.",
+    step3: "3 · Salva",
+    saveBtn: "Salva…",
+    resetBtn: "Annulla modifiche",
+    saveHintPicker: "Si aprirà una finestra di salvataggio nella cartella da cui hai caricato il file. Scegli il file originale per sovrascriverlo.",
+    saveHintDownload: "Il browser scaricherà il file modificato. Spostalo in {folder} e sostituisci il vecchio file di salvataggio (conservane un backup).",
+    shopItem: "Oggetto del negozio {n}",
+    searchPlaceholder: "Digita per cercare…",
+    noMatches: "Nessun oggetto corrispondente",
+    unknownItem: "Oggetto sconosciuto (#{id})",
+    rawId: "ID grezzo dell'oggetto",
+    modified: "modificato",
+    errTooSmall: "Questo file di salvataggio è troppo piccolo: ha {bytes} byte, ma ne servono almeno {min}.",
+    latestOnly: "L'editor funziona solo con i file di salvataggio dell'ultima versione di 30XX.",
+    olderSmaller: "I file di salvataggio delle versioni precedenti del gioco sono più piccoli e memorizzano i valori in posizioni diverse, quindi non possono essere modificati qui.",
+    errUnexpected: "Questo file di salvataggio contiene valori inattesi.",
+    structureChanged: "Se il gioco è stato aggiornato di recente, la struttura del file di salvataggio potrebbe essere cambiata e questa versione dell'editor potrebbe non funzionare più.",
+    previousOpen: "Il file caricato in precedenza ({file}) è ancora aperto.",
+    errRead: "Impossibile leggere il file: {error}",
+    loadedOk: "File di salvataggio caricato.",
+    loadedUnknown: "File di salvataggio caricato. Nota: gli ID oggetto sconosciuti {ids} sono stati mantenuti così come sono.",
+    errRange: "{field} deve essere un numero intero da 0 a {max}.",
+    savedTo: "Salvato in {file}.",
+    saveFallback: "Impossibile salvare direttamente ({error}). Il file verrà scaricato…",
+    downloaded: "{file} scaricato. Spostalo in {folder} e sostituisci il vecchio file.",
+    reverted: "Modifiche annullate.",
+    fileType: "File di salvataggio di 30XX",
+  },
+  ru: {
+    language: "Язык",
+    tagline: "Работает полностью в браузере. Ваш файл сохранения никогда не покидает компьютер.",
+    step1: "1 · Загрузка файла сохранения",
+    openBtn: "Открыть файл сохранения…",
+    backupBtn: "Скачать резервную копию оригинала",
+    drop: "…или перетащите сюда {file}",
+    fileHint: "Обычно файл сохранения находится в {path}. В Chrome и Edge окно выбора запоминает эту папку после первого раза.",
+    loaded: "Загружено: {file} ({bytes} байт)",
+    step2: "2 · Изменение значений",
+    ec: "Пройденный уровень энтропии",
+    shopItems: "Предметы в магазине",
+    sortBy: "Сортировка",
+    sortName: "По названию",
+    sortId: "По ID",
+    shopHint: "Нажмите на поле предмета и введите часть названия или ID. Выберите мышью или клавишами ↑/↓ и Enter. Esc — отмена. В числовом поле показан исходный ID предмета. Опытные пользователи могут ввести ID напрямую.",
+    step3: "3 · Сохранение",
+    saveBtn: "Сохранить…",
+    resetBtn: "Отменить изменения",
+    saveHintPicker: "Окно сохранения откроется в папке, из которой был загружен файл. Выберите исходный файл, чтобы перезаписать его.",
+    saveHintDownload: "Браузер скачает изменённый файл. Переместите его в {folder} и замените старый файл сохранения (сохраните резервную копию).",
+    shopItem: "Предмет в магазине {n}",
+    searchPlaceholder: "Введите для поиска…",
+    noMatches: "Подходящих предметов нет",
+    unknownItem: "Неизвестный предмет (#{id})",
+    rawId: "Исходный ID предмета",
+    modified: "изменено",
+    errTooSmall: "Файл сохранения слишком мал: {bytes} байт, а нужно не меньше {min} байт.",
+    latestOnly: "Редактор работает только с файлами сохранения последней версии 30XX.",
+    olderSmaller: "Файлы сохранения из старых версий игры меньше по размеру и хранят значения в других местах, поэтому их нельзя здесь редактировать.",
+    errUnexpected: "Файл сохранения содержит неожиданные значения.",
+    structureChanged: "Если игра недавно обновилась, структура файла сохранения могла измениться, и эта версия редактора может с ним больше не работать.",
+    previousOpen: "Ранее загруженный файл ({file}) по-прежнему открыт.",
+    errRead: "Не удалось прочитать файл: {error}",
+    loadedOk: "Файл сохранения загружен.",
+    loadedUnknown: "Файл сохранения загружен. Примечание: неизвестные ID предметов {ids} оставлены без изменений.",
+    errRange: "{field}: нужно целое число от 0 до {max}.",
+    savedTo: "Сохранено в {file}.",
+    saveFallback: "Не удалось сохранить напрямую ({error}). Файл будет скачан…",
+    downloaded: "Файл {file} скачан. Переместите его в {folder} и замените старый файл.",
+    reverted: "Изменения отменены.",
+    fileType: "Файл сохранения 30XX",
+  },
+  "zh-Hans": {
+    language: "语言",
+    tagline: "完全在浏览器中运行。你的存档文件不会离开你的电脑。",
+    step1: "1 · 载入存档",
+    openBtn: "打开存档文件…",
+    backupBtn: "下载原始存档备份",
+    drop: "…或将 {file} 拖放到此处",
+    fileHint: "存档文件通常位于 {path}。在 Chrome 和 Edge 中，对话框会在第一次之后记住该文件夹。",
+    loaded: "已载入：{file}（{bytes} 字节）",
+    step2: "2 · 修改数值",
+    ec: "已通过的熵关卡",
+    shopItems: "商店物品",
+    sortBy: "列表排序",
+    sortName: "名称",
+    sortId: "ID",
+    shopHint: "点击物品栏并输入物品名称或 ID 的一部分。用鼠标选择，或使用 ↑/↓ 和 Enter。Esc 取消。数字框显示物品的原始 ID，高级用户可以直接输入 ID。",
+    step3: "3 · 保存",
+    saveBtn: "保存…",
+    resetBtn: "撤销更改",
+    saveHintPicker: "保存对话框将在你载入文件的文件夹中打开。选择原始文件即可覆盖它。",
+    saveHintDownload: "浏览器会下载修改后的文件。请将其移动到 {folder} 并替换旧的存档文件（请保留备份）。",
+    shopItem: "商店物品 {n}",
+    searchPlaceholder: "输入以搜索…",
+    noMatches: "没有匹配的物品",
+    unknownItem: "未知物品（#{id}）",
+    rawId: "物品原始 ID",
+    modified: "已修改",
+    errTooSmall: "此存档文件太小：只有 {bytes} 字节，至少需要 {min} 字节。",
+    latestOnly: "本编辑器只支持最新版本 30XX 的存档文件。",
+    olderSmaller: "旧版本游戏的存档文件更小，数值存放的位置也不同，因此无法在这里编辑。",
+    errUnexpected: "此存档文件包含异常数值。",
+    structureChanged: "如果游戏最近更新过，存档文件的结构可能已经改变，此版本的编辑器可能无法再处理它。",
+    previousOpen: "之前载入的文件（{file}）仍处于打开状态。",
+    errRead: "无法读取文件：{error}",
+    loadedOk: "存档已载入。",
+    loadedUnknown: "存档已载入。注意：未知物品 ID {ids} 已原样保留。",
+    errRange: "{field} 必须是 0 到 {max} 之间的整数。",
+    savedTo: "已保存到 {file}。",
+    saveFallback: "无法直接保存（{error}），改为下载…",
+    downloaded: "已下载 {file}。请将其移动到 {folder} 并替换旧文件。",
+    reverted: "已撤销更改。",
+    fileType: "30XX 存档文件",
+  },
+  ja: {
+    language: "言語",
+    tagline: "すべてブラウザ内で動作します。セーブファイルがパソコンの外に送られることはありません。",
+    step1: "1 · セーブファイルを読み込む",
+    openBtn: "セーブファイルを開く…",
+    backupBtn: "元ファイルのバックアップをダウンロード",
+    drop: "…または {file} をここにドラッグ＆ドロップ",
+    fileHint: "セーブファイルは通常 {path} にあります。Chrome と Edge では、初回以降ダイアログがこのフォルダーを記憶します。",
+    loaded: "読み込み済み：{file}（{bytes} バイト）",
+    step2: "2 · 値を編集",
+    ec: "クリア済みエントロピーレベル",
+    shopItems: "ショップのアイテム",
+    sortBy: "並び順",
+    sortName: "名前",
+    sortId: "ID",
+    shopHint: "アイテム欄をクリックし、アイテム名または ID の一部を入力してください。マウス、または ↑/↓ と Enter で選択します。Esc でキャンセル。数値欄にはアイテムの内部 ID が表示されます。上級者は ID を直接入力できます。",
+    step3: "3 · 保存",
+    saveBtn: "保存…",
+    resetBtn: "変更を元に戻す",
+    saveHintPicker: "ファイルを読み込んだフォルダーで保存ダイアログが開きます。上書きするには元のファイルを選択してください。",
+    saveHintDownload: "ブラウザが編集済みのファイルをダウンロードします。{folder} に移動して古いセーブファイルと置き換えてください（バックアップを残しておきましょう）。",
+    shopItem: "ショップアイテム {n}",
+    searchPlaceholder: "入力して検索…",
+    noMatches: "一致するアイテムがありません",
+    unknownItem: "不明なアイテム（#{id}）",
+    rawId: "アイテムの内部 ID",
+    modified: "変更あり",
+    errTooSmall: "このセーブファイルは小さすぎます：{bytes} バイトしかありませんが、少なくとも {min} バイト必要です。",
+    latestOnly: "このエディターは 30XX の最新バージョンのセーブファイルにのみ対応しています。",
+    olderSmaller: "古いバージョンのゲームのセーブファイルはサイズが小さく、値の保存位置も異なるため、ここでは編集できません。",
+    errUnexpected: "このセーブファイルには想定外の値が含まれています。",
+    structureChanged: "最近ゲームがアップデートされた場合、セーブファイルの構造が変わり、このバージョンのエディターでは扱えなくなっている可能性があります。",
+    previousOpen: "以前に読み込んだファイル（{file}）は開いたままです。",
+    errRead: "ファイルを読み込めませんでした：{error}",
+    loadedOk: "セーブファイルを読み込みました。",
+    loadedUnknown: "セーブファイルを読み込みました。注意：不明なアイテム ID {ids} はそのまま保持されています。",
+    errRange: "{field} は 0 から {max} までの整数で入力してください。",
+    savedTo: "{file} に保存しました。",
+    saveFallback: "直接保存できませんでした（{error}）。代わりにダウンロードします…",
+    downloaded: "{file} をダウンロードしました。{folder} に移動して古いファイルと置き換えてください。",
+    reverted: "変更を元に戻しました。",
+    fileType: "30XX セーブファイル",
+  },
+  ko: {
+    language: "언어",
+    tagline: "브라우저 안에서만 실행됩니다. 세이브 파일은 컴퓨터 밖으로 전송되지 않습니다.",
+    step1: "1 · 세이브 파일 불러오기",
+    openBtn: "세이브 파일 열기…",
+    backupBtn: "원본 백업 다운로드",
+    drop: "…또는 {file} 파일을 여기에 끌어다 놓으세요",
+    fileHint: "세이브 파일은 보통 {path}에 있습니다. Chrome과 Edge에서는 처음 한 번 이후 대화 상자가 이 폴더를 기억합니다.",
+    loaded: "불러옴: {file} ({bytes}바이트)",
+    step2: "2 · 값 편집",
+    ec: "클리어한 엔트로피 레벨",
+    shopItems: "상점 아이템",
+    sortBy: "목록 정렬",
+    sortName: "이름",
+    sortId: "ID",
+    shopHint: "아이템 칸을 클릭하고 아이템 이름이나 ID의 일부를 입력하세요. 마우스 또는 ↑/↓와 Enter로 선택합니다. Esc를 누르면 취소됩니다. 숫자 칸에는 아이템의 원래 ID가 표시되며, 고급 사용자는 ID를 직접 입력할 수 있습니다.",
+    step3: "3 · 저장",
+    saveBtn: "저장…",
+    resetBtn: "변경 취소",
+    saveHintPicker: "파일을 불러온 폴더에서 저장 대화 상자가 열립니다. 원본 파일을 선택하면 덮어씁니다.",
+    saveHintDownload: "브라우저가 수정된 파일을 다운로드합니다. {folder}(으)로 옮겨 기존 세이브 파일을 교체하세요(백업을 남겨 두세요).",
+    shopItem: "상점 아이템 {n}",
+    searchPlaceholder: "입력하여 검색…",
+    noMatches: "일치하는 아이템이 없습니다",
+    unknownItem: "알 수 없는 아이템 (#{id})",
+    rawId: "아이템 원래 ID",
+    modified: "수정됨",
+    errTooSmall: "이 세이브 파일은 너무 작습니다. 크기가 {bytes}바이트이지만 최소 {min}바이트가 필요합니다.",
+    latestOnly: "이 편집기는 30XX 최신 버전의 세이브 파일에서만 작동합니다.",
+    olderSmaller: "이전 버전 게임의 세이브 파일은 크기가 더 작고 값이 다른 위치에 저장되어 있어 여기에서 편집할 수 없습니다.",
+    errUnexpected: "이 세이브 파일에 예상하지 못한 값이 있습니다.",
+    structureChanged: "최근 게임이 업데이트되었다면 세이브 파일 구조가 바뀌어 이 버전의 편집기로는 더 이상 작동하지 않을 수 있습니다.",
+    previousOpen: "이전에 불러온 파일({file})은 계속 열려 있습니다.",
+    errRead: "파일을 읽을 수 없습니다: {error}",
+    loadedOk: "세이브 파일을 불러왔습니다.",
+    loadedUnknown: "세이브 파일을 불러왔습니다. 참고: 알 수 없는 아이템 ID {ids}는 그대로 유지됩니다.",
+    errRange: "{field}은(는) 0부터 {max}까지의 정수여야 합니다.",
+    savedTo: "{file}에 저장했습니다.",
+    saveFallback: "바로 저장할 수 없습니다({error}). 대신 다운로드합니다…",
+    downloaded: "{file} 파일을 다운로드했습니다. {folder}(으)로 옮겨 기존 파일을 교체하세요.",
+    reverted: "변경 사항을 취소했습니다.",
+    fileType: "30XX 세이브 파일",
+  },
+  "zh-Hant": {
+    language: "語言",
+    tagline: "完全在瀏覽器中執行。你的存檔檔案不會離開你的電腦。",
+    step1: "1 · 載入存檔",
+    openBtn: "開啟存檔檔案…",
+    backupBtn: "下載原始存檔備份",
+    drop: "…或將 {file} 拖放到此處",
+    fileHint: "存檔檔案通常位於 {path}。在 Chrome 和 Edge 中，對話方塊會在第一次之後記住該資料夾。",
+    loaded: "已載入：{file}（{bytes} 位元組）",
+    step2: "2 · 修改數值",
+    ec: "已通過的熵關卡",
+    shopItems: "商店物品",
+    sortBy: "清單排序",
+    sortName: "名稱",
+    sortId: "ID",
+    shopHint: "點擊物品欄位並輸入物品名稱或 ID 的一部分。用滑鼠選擇，或使用 ↑/↓ 和 Enter。Esc 取消。數字框顯示物品的原始 ID，進階使用者可以直接輸入 ID。",
+    step3: "3 · 儲存",
+    saveBtn: "儲存…",
+    resetBtn: "復原變更",
+    saveHintPicker: "儲存對話方塊會在你載入檔案的資料夾中開啟。選擇原始檔案即可覆寫它。",
+    saveHintDownload: "瀏覽器會下載修改後的檔案。請將其移到 {folder} 並取代舊的存檔檔案（請保留備份）。",
+    shopItem: "商店物品 {n}",
+    searchPlaceholder: "輸入以搜尋…",
+    noMatches: "沒有符合的物品",
+    unknownItem: "未知物品（#{id}）",
+    rawId: "物品原始 ID",
+    modified: "已修改",
+    errTooSmall: "此存檔檔案太小：只有 {bytes} 位元組，至少需要 {min} 位元組。",
+    latestOnly: "本編輯器只支援最新版本 30XX 的存檔檔案。",
+    olderSmaller: "舊版遊戲的存檔檔案較小，數值存放的位置也不同，因此無法在這裡編輯。",
+    errUnexpected: "此存檔檔案包含異常數值。",
+    structureChanged: "如果遊戲最近有更新，存檔檔案的結構可能已經改變，此版本的編輯器可能無法再處理它。",
+    previousOpen: "先前載入的檔案（{file}）仍處於開啟狀態。",
+    errRead: "無法讀取檔案：{error}",
+    loadedOk: "存檔已載入。",
+    loadedUnknown: "存檔已載入。注意：未知物品 ID {ids} 已原樣保留。",
+    errRange: "{field} 必須是 0 到 {max} 之間的整數。",
+    savedTo: "已儲存到 {file}。",
+    saveFallback: "無法直接儲存（{error}），改為下載…",
+    downloaded: "已下載 {file}。請將其移到 {folder} 並取代舊檔案。",
+    reverted: "已復原變更。",
+    fileType: "30XX 存檔檔案",
+  },
+};
+
+// ---- Language handling ----
+const LANG_COLUMN = Object.fromEntries(LANGUAGES.map(([code], k) => [code, k + 1])); // column in ITEM_LIST rows
+let lang = "en";
+
+// Resolves a message parameter: numbers get the language's digit grouping; {t, p} and {item}
+// are looked up when shown, so messages can be re-shown in another language.
+function paramText(v) {
+  if (typeof v === "number") return v.toLocaleString(lang);
+  if (v && typeof v === "object" && !(v instanceof Node)) return v.item !== undefined ? itemName(v.item) : t(v.t, v.p);
+  return String(v);
+}
+
+function t(key, params = {}) {
+  const s = (UI_TEXT[lang] && UI_TEXT[lang][key]) || UI_TEXT.en[key] || key;
+  return s.replace(/\{(\w+)\}/g, (m, k) => (k in params ? paramText(params[k]) : m));
+}
+
+// Like t(), but parameters may be DOM nodes (e.g. <code>); returns nodes and strings to append
+function tNodes(key, params = {}) {
+  const s = (UI_TEXT[lang] && UI_TEXT[lang][key]) || UI_TEXT.en[key] || key;
+  const out = [];
+  let last = 0;
+  s.replace(/\{(\w+)\}/g, (m, k, at) => {
+    out.push(s.slice(last, at));
+    const v = params[k];
+    out.push(v instanceof Node ? v.cloneNode(true) : k in params ? paramText(v) : m);
+    last = at + m.length;
+    return m;
+  });
+  out.push(s.slice(last));
+  return out;
+}
+
+function el(tag, props = {}, ...children) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...children);
+  return e;
+}
+
+function detectLanguage() {
+  try {
+    const saved = localStorage.getItem("30xx-lang");
+    if (saved in LANG_COLUMN) return saved;
+  } catch (_) {}
+  for (const l of navigator.languages || [navigator.language || ""]) {
+    const low = l.toLowerCase();
+    if (low.startsWith("zh")) return /hant|tw|hk|mo/.test(low) ? "zh-Hant" : "zh-Hans";
+    const base = low.split("-")[0];
+    if (base in LANG_COLUMN) return base;
+  }
+  return "en";
+}
+
+// ---- State ----
+let original = null;     // Uint8Array: current file contents (updated after each save)
+let pristine = null;     // Uint8Array: file exactly as first loaded, for the backup button
+let fileName = DEFAULT_NAME;
+let fileHandle = null;   // FileSystemFileHandle when the File System Access API is available
+let loadedValues = null; // values as read from the file, for "changed" markers / revert
+let loadedBytes = 0;     // size of the loaded file, for the "Loaded: …" line
+// Messages are kept as [key, params] so they can be shown again after a language switch
+let statusMsg = null;    // { kind, parts }: bottom line (save / revert)
+let loadMsg = null;      // { kind, parts }: box below "Load save file", one paragraph per part
+
+const $ = (id) => document.getElementById(id);
+const fsApi = typeof window.showOpenFilePicker === "function" && typeof window.showSaveFilePicker === "function";
+// A custom MIME type: "application/octet-stream" would make Windows add every extension
+// registered for it (.exe, .bin, .com, ...) to the dialog's filter.
+const pickerTypes = () => [{ description: `${t("fileType")} (*.sav)`, accept: { "application/x-30xx-save": [".sav"] } }];
+// Chrome/Edge remember the last folder used per picker ID, so after the first time
+// the dialogs open directly in Documents\30XX (or wherever the save was picked from).
+const PICKER_ID = "30xx-save-files";
+
+// ---- Item list, sorting and searching ----
+const ITEM_ROWS = new Map(ITEM_LIST.map((r) => [r[0], r]));
+const knownIds = new Set(ITEM_ROWS.keys());
+let sortMode = "name";
+
+function itemName(id) {
+  const r = ITEM_ROWS.get(id);
+  return r ? r[LANG_COLUMN[lang]] || r[1] : String(id);
+}
+
+function formatItem(id, name) {
+  return sortMode === "id" ? `${id} – ${name}` : `${name} (#${id})`;
+}
+
+// Text shown for an item ID; IDs not in the list are kept and shown as "Unknown"
+function itemText(id) {
+  if (id === null) return "";
+  return knownIds.has(id) ? formatItem(id, itemName(id)) : t("unknownItem", { id: String(id) });
+}
+
+// Display text plus lowercase search text for every item, per language and sort order
+const entryCache = new Map();
+function itemEntries() {
+  const key = `${lang}|${sortMode}`;
+  if (!entryCache.has(key)) {
+    const collator = new Intl.Collator(lang);
+    const list = ITEM_LIST.map((r) => ({ id: r[0], name: r[LANG_COLUMN[lang]] || r[1] }));
+    list.sort(sortMode === "id" ? (a, b) => a.id - b.id : (a, b) => collator.compare(a.name, b.name) || a.id - b.id);
+    entryCache.set(key, list.map(({ id, name }) => {
+      const text = formatItem(id, name);
+      return { id, text, lc: text.toLowerCase() };
+    }));
+  }
+  return entryCache.get(key);
+}
+
+// Items whose text in the selected language contains the query, case-insensitive
+function findMatches(query) {
+  const q = query.trim().toLowerCase();
+  const entries = itemEntries();
+  return q ? entries.filter((e) => e.lc.includes(q)) : entries;
+}
+
+// ---- Shop item rows: a searchable field (combobox) plus a raw ID box each ----
+// { value: number|null, wrap, label, input, list, num, open, matches, lis, active }
+const rows = [];
+
+(function buildItemRows() {
+  for (let i = 0; i < ITEM_COUNT; i++) {
+    const wrap = el("div", { className: "item" });
+    // Label is not linked with "for": clicking it would focus the field and open the list.
+    // Screen readers still get the name through aria-labelledby.
+    const label = el("label", { id: `item${i}-label` });
+    const input = el("input", { type: "text", id: `item${i}`, className: "combo-input", autocomplete: "off", spellcheck: false });
+    const list = el("ul", { id: `item${i}-list`, className: "combo-list", hidden: true });
+    list.setAttribute("role", "listbox");
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-expanded", "false");
+    input.setAttribute("aria-controls", list.id);
+    input.setAttribute("aria-labelledby", label.id);
+    const num = el("input", { type: "number", min: "0", max: "65535", step: "1" });
+    wrap.append(label, el("div", { className: "combo" }, input, list), num);
+    $("items").append(wrap);
+
+    rows.push({ value: null, wrap, label, input, list, num, open: false, matches: [], lis: [], active: -1 });
+    wireItemRow(i);
+  }
+
+  // Sort order, remembered between visits where the browser allows it
+  try { if (localStorage.getItem("30xx-sort") === "id") sortMode = "id"; } catch (_) {}
+  $("sortBy").value = sortMode;
+  $("sortBy").addEventListener("change", () => {
+    sortMode = $("sortBy").value === "id" ? "id" : "name";
+    rows.forEach((_, i) => showValue(i));
+    try { localStorage.setItem("30xx-sort", sortMode); } catch (_) {}
+  });
+})();
+
+// Sets a shop item's value and updates its field and raw ID box
+function setItem(i, id) {
+  const r = rows[i];
+  r.value = id;
+  r.num.value = id;
+  r.num.classList.remove("invalid");
+  showValue(i);
+  markChanged();
+}
+
+// Shows the current value in the (closed) search field
+function showValue(i) {
+  if (rows[i].open) closeCombo(i);
+  rows[i].input.value = itemText(rows[i].value);
+}
+
+function wireItemRow(i) {
+  const r = rows[i];
+  const { input, list, num } = r;
+
+  // Raw ID box: invalid text leaves the item unset, which blocks saving
+  num.addEventListener("input", () => {
+    const v = parseIntStrict(num.value, 0, 65535);
+    num.classList.toggle("invalid", v === null);
+    r.value = v;
+    showValue(i);
+    markChanged();
+  });
+
+  input.addEventListener("focus", () => { input.select(); openCombo(i, ""); });
+  // After choosing, the field keeps focus with the list closed: a click must reopen it
+  // (no new "focus" event fires in that case)
+  input.addEventListener("click", () => {
+    if (!r.open) { openCombo(i, ""); input.select(); }
+  });
+  input.addEventListener("input", () => {
+    if (r.open) renderList(i, input.value, false);
+    else openCombo(i, input.value);
+  });
+  input.addEventListener("blur", () => showValue(i));
+  input.addEventListener("keydown", (e) => {
+    const steps = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 };
+    if (e.key in steps) {
+      e.preventDefault();
+      if (!r.open) { openCombo(i, ""); return; }
+      const n = r.matches.length;
+      if (n) setActive(i, Math.max(0, Math.min(n - 1, r.active < 0 ? 0 : r.active + steps[e.key])));
+    } else if (e.key === "Enter") {
+      if (r.open && r.active >= 0) { e.preventDefault(); choose(i, r.matches[r.active].id); }
+    } else if (e.key === "Escape") {
+      if (r.open) {
+        e.preventDefault();
+        showValue(i);
+        input.select();
+      }
+    }
+  });
+  list.addEventListener("mousedown", (e) => e.preventDefault()); // keep focus in the field
+  list.addEventListener("click", (e) => {
+    const li = e.target.closest("li[data-id]");
+    if (li) choose(i, Number(li.dataset.id));
+  });
+}
+
+function openCombo(i, query) {
+  const r = rows[i];
+  r.open = true;
+  // Open downwards when there is reasonable room below, otherwise upwards; the list's
+  // height is limited to the room on that side so it never runs off the window
+  const box = r.input.getBoundingClientRect();
+  const below = window.innerHeight - box.bottom, above = box.top;
+  const up = below < 260 && above > below;
+  r.list.classList.toggle("up", up);
+  r.list.style.maxHeight = `${Math.max(160, Math.min(380, (up ? above : below) - 12))}px`;
+  r.list.hidden = false;
+  r.input.setAttribute("aria-expanded", "true");
+  renderList(i, query, true);
+}
+
+function closeCombo(i) {
+  const r = rows[i];
+  r.open = false;
+  r.list.hidden = true;
+  r.input.setAttribute("aria-expanded", "false");
+  r.input.removeAttribute("aria-activedescendant");
+  r.list.replaceChildren(); // free the list items while closed
+  r.matches = []; r.lis = []; r.active = -1;
+}
+
+// Fills the list with matching items. On opening, the current item is highlighted and
+// scrolled into view; while typing, the first match is highlighted.
+function renderList(i, query, showCurrent) {
+  const r = rows[i];
+  const q = query.trim().toLowerCase();
+  r.matches = findMatches(q);
+  const frag = document.createDocumentFragment();
+  r.lis = r.matches.map((m) => {
+    const li = el("li", { id: `${r.list.id}-${m.id}` });
+    li.dataset.id = m.id;
+    li.setAttribute("role", "option");
+    li.setAttribute("aria-selected", String(m.id === r.value));
+    const at = q ? m.lc.indexOf(q) : -1;
+    if (at >= 0) {
+      li.append(m.text.slice(0, at), el("mark", { textContent: m.text.slice(at, at + q.length) }), m.text.slice(at + q.length));
+    } else {
+      li.textContent = m.text;
+    }
+    frag.append(li);
+    return li;
+  });
+  if (!r.matches.length) frag.append(el("li", { className: "empty", textContent: t("noMatches") }));
+  r.list.replaceChildren(frag);
+  r.list.scrollTop = 0;
+  r.active = -1;
+  const idx = showCurrent ? r.matches.findIndex((m) => m.id === r.value) : 0;
+  if (idx >= 0 && idx < r.matches.length) setActive(i, idx, showCurrent);
+}
+
+function setActive(i, idx, center = false) {
+  const r = rows[i];
+  if (r.lis[r.active]) r.lis[r.active].classList.remove("active");
+  r.active = idx;
+  const li = r.lis[idx];
+  if (!li) return;
+  li.classList.add("active");
+  r.input.setAttribute("aria-activedescendant", li.id);
+  if (center) r.list.scrollTop = li.offsetTop - (r.list.clientHeight - li.offsetHeight) / 2;
+  else li.scrollIntoView({ block: "nearest" });
+}
+
+function choose(i, id) {
+  setItem(i, id); // also closes the list and shows the item's text
+  rows[i].input.select();
+}
+
+function parseIntStrict(str, min, max) {
+  if (!/^\s*\d+\s*$/.test(str)) return null;
+  const n = Number(str);
+  return Number.isSafeInteger(n) && n >= min && n <= max ? n : null;
+}
+
+// ---- Reading / writing ----
+function readValues(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const items = [];
+  for (let i = 0; i < ITEM_COUNT; i++) items.push(dv.getUint16(OFF_ITEMS + i * ITEM_STRIDE, false));
+  return {
+    memoria: dv.getInt32(OFF_MEMORIA, false),
+    shards: dv.getInt32(OFF_SHARDS, false),
+    ec: dv.getUint8(OFF_EC),
+    items,
+  };
+}
+
+function buildOutput(values) {
+  const out = original.slice(); // copy; the rest of the file stays byte-identical
+  const dv = new DataView(out.buffer);
+  dv.setInt32(OFF_MEMORIA, values.memoria, false);
+  dv.setInt32(OFF_SHARDS, values.shards, false);
+  values.items.forEach((id, i) => dv.setUint16(OFF_ITEMS + i * ITEM_STRIDE, id, false));
+  dv.setUint8(OFF_EC, values.ec);
+  return out;
+}
+
+// Reads the form; returns the values and a list of error messages as [key, params]
+function collectValues() {
+  const errors = [];
+  const get = (input, field, max) => {
+    const v = parseIntStrict(input.value, 0, max);
+    input.classList.toggle("invalid", v === null);
+    if (v === null) errors.push(["errRange", { field, max }]);
+    return v;
+  };
+  const values = {
+    memoria: get($("memoria"), { item: MEMORIA_ITEM_ID }, INT32_MAX),
+    shards: get($("shards"), { item: SHARDS_ITEM_ID }, INT32_MAX),
+    ec: get($("ec"), { t: "ec" }, 255),
+    items: rows.map((r, i) => {
+      if (r.value === null) {
+        r.num.classList.add("invalid");
+        errors.push(["errRange", { field: { t: "shopItem", p: { n: i + 1 } }, max: 65535 }]);
+      }
+      return r.value;
+    }),
+  };
+  return { values, errors };
+}
+
+// ---- Messages ----
+function setStatus(kind = "", ...parts) {
+  statusMsg = parts.length ? { kind, parts } : null;
+  renderStatus();
+}
+function renderStatus() {
+  const s = $("status");
+  s.className = statusMsg ? statusMsg.kind : "";
+  s.textContent = statusMsg ? statusMsg.parts.map(([k, p]) => t(k, p)).join(" ") : "";
+}
+
+function setLoadStatus(kind, ...parts) {
+  loadMsg = { kind, parts };
+  renderLoadStatus();
+}
+function renderLoadStatus() {
+  const s = $("loadStatus");
+  s.className = loadMsg ? loadMsg.kind : "";
+  s.replaceChildren(...(loadMsg ? loadMsg.parts.map(([k, p]) => el("p", { textContent: t(k, p) })) : []));
+}
+
+function renderFileInfo() {
+  $("fileInfo").replaceChildren(...(original
+    ? tNodes("loaded", { file: el("b", { textContent: fileName }), bytes: loadedBytes })
+    : tNodes("fileHint", { path: el("code", { textContent: `${SAVE_FOLDER}${DEFAULT_NAME}` }) })));
+}
+
+// ---- Applying a language to the whole page ----
+function applyLanguage(code) {
+  lang = code in LANG_COLUMN ? code : "en";
+  try { localStorage.setItem("30xx-lang", lang); } catch (_) {}
+  document.documentElement.lang = lang; // also picks the right CJK glyph variants
+  $("langSel").value = lang;
+  $("langSel").setAttribute("aria-label", t("language"));
+  $("langSel").title = t("language");
+
+  document.querySelectorAll("[data-i18n]").forEach((e) => { e.textContent = t(e.dataset.i18n); });
+  $("memoriaLabel").textContent = itemName(MEMORIA_ITEM_ID);
+  $("shardsLabel").textContent = itemName(SHARDS_ITEM_ID);
+  $("drop").replaceChildren(el("span", {}, ...tNodes("drop", { file: el("code", { textContent: DEFAULT_NAME }) })));
+  $("saveHint").textContent = fsApi ? t("saveHintPicker") : t("saveHintDownload", { folder: SAVE_FOLDER });
+  document.documentElement.style.setProperty("--t-modified", JSON.stringify(t("modified")));
+
+  rows.forEach((r, i) => {
+    r.label.textContent = t("shopItem", { n: i + 1 });
+    r.input.placeholder = t("searchPlaceholder");
+    r.num.title = t("rawId");
+    r.num.setAttribute("aria-label", `${t("shopItem", { n: i + 1 })} – ${t("rawId")}`);
+    showValue(i);
+  });
+  renderFileInfo();
+  renderLoadStatus();
+  renderStatus();
+}
+
+(function buildLanguagePicker() {
+  for (const [code, name] of LANGUAGES) $("langSel").add(new Option(name, code));
+  $("langSel").addEventListener("change", () => applyLanguage($("langSel").value));
+  applyLanguage(detectLanguage());
+})();
+
+// ---- Form helpers ----
+function fillForm(v) {
+  $("memoria").value = v.memoria;
+  $("shards").value = v.shards;
+  $("ec").value = v.ec;
+  v.items.forEach((id, i) => setItem(i, id));
+  document.querySelectorAll("input.invalid").forEach((e) => e.classList.remove("invalid"));
+  markChanged();
+}
+
+function markChanged() {
+  if (!loadedValues) return;
+  const same = (input, v) => input.value.trim() === String(v);
+  for (const [id, key] of [["memoria", "memoria"], ["shards", "shards"], ["ec", "ec"]])
+    $(id).parentElement.classList.toggle("changed", !same($(id), loadedValues[key]));
+  rows.forEach((r, i) => r.wrap.classList.toggle("changed", r.value !== loadedValues.items[i]));
+}
+
+// ---- Loading ----
+async function loadFile(file, handle = null) {
+  const fail = (...parts) => {
+    if (original) parts.push(["previousOpen", { file: fileName }]);
+    setLoadStatus("err", ...parts);
+  };
+  setStatus(); // clear old save/revert messages at the bottom
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes.length < MIN_SIZE) {
+      fail(["errTooSmall", { bytes: bytes.length, min: MIN_SIZE }], ["latestOnly"], ["olderSmaller"]);
+      return;
+    }
+    const v = readValues(bytes);
+    if (v.memoria < 0 || v.shards < 0) {
+      fail(["errUnexpected"], ["latestOnly"], ["structureChanged"]);
+      return;
+    }
+    original = bytes;
+    pristine = bytes; // never modified: buildOutput() always works on a copy
+    loadedBytes = bytes.length;
+    fileName = file.name || DEFAULT_NAME;
+    fileHandle = handle;
+    loadedValues = v;
+    fillForm(v);
+    $("editor").disabled = false;
+    $("backupBtn").disabled = false;
+    renderFileInfo();
+    const unknown = v.items.filter((id) => !knownIds.has(id));
+    if (unknown.length) setLoadStatus("warn", ["loadedUnknown", { ids: unknown.join(", ") }]);
+    else setLoadStatus("ok", ["loadedOk"]);
+  } catch (e) {
+    fail(["errRead", { error: e.message || String(e) }]);
+  }
+}
+
+$("openBtn").addEventListener("click", async () => {
+  if (fsApi) {
+    try {
+      const [h] = await window.showOpenFilePicker({
+        id: PICKER_ID, types: pickerTypes(), excludeAcceptAllOption: true,
+        startIn: "documents", // used only until the browser has remembered a folder for PICKER_ID
+      });
+      await loadFile(await h.getFile(), h);
+      return;
+    } catch (e) {
+      if (e && e.name === "AbortError") return; // user cancelled
+      // otherwise fall through to the classic file input
+    }
+  }
+  $("fileInput").value = "";
+  $("fileInput").click();
+});
+$("fileInput").addEventListener("change", (e) => { const f = e.target.files[0]; if (f) loadFile(f); });
+
+const drop = $("drop");
+["dragenter", "dragover"].forEach((type) => drop.addEventListener(type, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach((type) => drop.addEventListener(type, () => drop.classList.remove("over")));
+drop.addEventListener("drop", async (e) => {
+  e.preventDefault();
+  const it = e.dataTransfer.items && e.dataTransfer.items[0];
+  let handle = null;
+  if (it && typeof it.getAsFileSystemHandle === "function") {
+    try { const h = await it.getAsFileSystemHandle(); if (h && h.kind === "file") handle = h; } catch (_) {}
+  }
+  const f = handle ? await handle.getFile() : e.dataTransfer.files[0];
+  if (f) loadFile(f, handle);
+});
+// Prevent the browser from opening the file if it's dropped outside the drop zone
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => e.preventDefault());
+
+// ---- Saving ----
+function download(bytes, name) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+  const a = el("a", { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+async function writeWithPicker(bytes, name) {
+  const h = await window.showSaveFilePicker({
+    suggestedName: name,
+    id: PICKER_ID,
+    types: pickerTypes(),
+    excludeAcceptAllOption: true,
+    startIn: fileHandle || "documents", // opens in the folder the save was loaded from
+  });
+  const w = await h.createWritable();
+  await w.write(bytes);
+  await w.close();
+  return h.name;
+}
+
+$("saveBtn").addEventListener("click", async () => {
+  if (!original) return;
+  const { values, errors } = collectValues();
+  if (errors.length) { setStatus("err", ...errors); return; }
+  const out = buildOutput(values);
+  if (fsApi) {
+    try {
+      const savedAs = await writeWithPicker(out, fileName);
+      // Saved values become the new baseline
+      original = out; loadedValues = values; markChanged();
+      setStatus("ok", ["savedTo", { file: savedAs }]);
+      return;
+    } catch (e) {
+      if (e && e.name === "AbortError") return;
+      setStatus("warn", ["saveFallback", { error: e.message || String(e) }]);
+    }
+  }
+  download(out, fileName);
+  original = out; loadedValues = values; markChanged();
+  setStatus("ok", ["downloaded", { file: fileName, folder: SAVE_FOLDER }]);
+});
+
+$("resetBtn").addEventListener("click", () => { if (loadedValues) { fillForm(loadedValues); setStatus("", ["reverted"]); } });
+$("backupBtn").addEventListener("click", () => {
+  if (!pristine) return;
+  download(pristine, fileName.replace(/\.sav$/i, "") + ".backup.sav");
+});
+
+["memoria", "shards", "ec"].forEach((id) => $(id).addEventListener("input", () => { $(id).classList.remove("invalid"); markChanged(); }));
+</script>
+</body>
+</html>
