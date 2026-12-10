@@ -251,7 +251,6 @@ const ITEM_LIST = [
 [53,"Gemini","Géminis","Gémeaux","Zwilling","Gêmeos","","Близнецы","双子星","ジェミニ","쌍둥이자리","雙子星"],
 [54,"Rapture","Rapto","Extase","Verzückung","Arrebatamento","Estasi","Упоение","狂喜","ラプチャー","환희","狂喜"],
 [72,"V-Shooter","Disparador en V","Tireur-V","","Canhão V","Raggio V","В-пушка","V射手","Vシューター","V-슈터","V射手"],
-[106,"Plasma Beam","Rayo de plasma","Faisceau de plasma","Plasma-Strahl","Disparo de Plasma","Raggio plasma","Плазменный луч","离子光束","プラズマビーム","플라즈마 빔","離子光束"],
 [107,"Sage Beam","Raio de salvia","Faisceau de sagesse","Salbei-Strahl","Disparo do Sábio","Raggio salvia","Мудрый луч","贤者光束","セージビーム","세이지 빔","賢者光束"],
 [108,"Wall Beam","Raio de pared","Faisceau spécial mur","Wand-Strahl","Disparo de Parede","Raggio muro","Стенной луч","壁垒光束","ウォールビーム","월 빔","壁壘光束"],
 [109,"Plasma Beam","Rayo de plasma","Faisceau de plasma","Plasma-Strahl","Disparo de Plasma","Raggio plasma","Плазменный луч","离子光束","プラズマビーム","플라즈마 빔","離子光束"],
@@ -804,6 +803,7 @@ const UI_TEXT = {
     errRead: "Could not read the file: {error}",
     loadedOk: "Save file loaded.",
     loadedUnknown: "Save file loaded. Note: unknown item ID(s) {ids} were kept as-is.",
+    negativeFixed: "The value of {field} was negative ({value}) and has been set to the maximum of {max}.",
     errRange: "{field} must be a whole number from 0 to {max}.",
     savedTo: "Saved to {file}.",
     saveFallback: "Could not save directly ({error}). Downloading instead…",
@@ -847,6 +847,7 @@ const UI_TEXT = {
     errRead: "No se pudo leer el archivo: {error}",
     loadedOk: "Archivo de guardado cargado.",
     loadedUnknown: "Archivo de guardado cargado. Nota: los ID de objeto desconocidos {ids} se han conservado tal cual.",
+    negativeFixed: "El valor de {field} era negativo ({value}) y se ha fijado en el máximo de {max}.",
     errRange: "{field} debe ser un número entero entre 0 y {max}.",
     savedTo: "Guardado en {file}.",
     saveFallback: "No se pudo guardar directamente ({error}). Se descargará en su lugar…",
@@ -890,6 +891,7 @@ const UI_TEXT = {
     errRead: "Impossible de lire le fichier : {error}",
     loadedOk: "Sauvegarde chargée.",
     loadedUnknown: "Sauvegarde chargée. Remarque : les ID d'objets inconnus {ids} ont été conservés tels quels.",
+    negativeFixed: "La valeur de {field} était négative ({value}) et a été réglée au maximum de {max}.",
     errRange: "{field} doit être un nombre entier compris entre 0 et {max}.",
     savedTo: "Enregistré dans {file}.",
     saveFallback: "Impossible d'enregistrer directement ({error}). Téléchargement à la place…",
@@ -933,6 +935,7 @@ const UI_TEXT = {
     errRead: "Die Datei konnte nicht gelesen werden: {error}",
     loadedOk: "Speicherdatei geladen.",
     loadedUnknown: "Speicherdatei geladen. Hinweis: Die unbekannten Gegenstands-IDs {ids} wurden unverändert übernommen.",
+    negativeFixed: "Der Wert von {field} war negativ ({value}) und wurde auf das Maximum von {max} gesetzt.",
     errRange: "{field} muss eine ganze Zahl von 0 bis {max} sein.",
     savedTo: "Gespeichert als {file}.",
     saveFallback: "Direktes Speichern nicht möglich ({error}). Die Datei wird stattdessen heruntergeladen…",
@@ -976,6 +979,7 @@ const UI_TEXT = {
     errRead: "Não foi possível ler o arquivo: {error}",
     loadedOk: "Arquivo de salvamento carregado.",
     loadedUnknown: "Arquivo de salvamento carregado. Observação: os IDs de itens desconhecidos {ids} foram mantidos como estão.",
+    negativeFixed: "O valor de {field} era negativo ({value}) e foi definido para o máximo de {max}.",
     errRange: "{field} deve ser um número inteiro de 0 a {max}.",
     savedTo: "Salvo em {file}.",
     saveFallback: "Não foi possível salvar diretamente ({error}). Baixando em vez disso…",
@@ -1019,6 +1023,7 @@ const UI_TEXT = {
     errRead: "Impossibile leggere il file: {error}",
     loadedOk: "File di salvataggio caricato.",
     loadedUnknown: "File di salvataggio caricato. Nota: gli ID oggetto sconosciuti {ids} sono stati mantenuti così come sono.",
+    negativeFixed: "Il valore di {field} era negativo ({value}) ed è stato impostato al massimo di {max}.",
     errRange: "{field} deve essere un numero intero da 0 a {max}.",
     savedTo: "Salvato in {file}.",
     saveFallback: "Impossibile salvare direttamente ({error}). Il file verrà scaricato…",
@@ -1062,6 +1067,7 @@ const UI_TEXT = {
     errRead: "Не удалось прочитать файл: {error}",
     loadedOk: "Файл сохранения загружен.",
     loadedUnknown: "Файл сохранения загружен. Примечание: неизвестные ID предметов {ids} оставлены без изменений.",
+    negativeFixed: "Значение «{field}» было отрицательным ({value}) и установлено на максимум: {max}.",
     errRange: "{field}: нужно целое число от 0 до {max}.",
     savedTo: "Сохранено в {file}.",
     saveFallback: "Не удалось сохранить напрямую ({error}). Файл будет скачан…",
@@ -1105,6 +1111,7 @@ const UI_TEXT = {
     errRead: "无法读取文件：{error}",
     loadedOk: "存档已载入。",
     loadedUnknown: "存档已载入。注意：未知物品 ID {ids} 已原样保留。",
+    negativeFixed: "{field} 的数值为负（{value}），已设为最大值 {max}。",
     errRange: "{field} 必须是 0 到 {max} 之间的整数。",
     savedTo: "已保存到 {file}。",
     saveFallback: "无法直接保存（{error}），改为下载…",
@@ -1148,6 +1155,7 @@ const UI_TEXT = {
     errRead: "ファイルを読み込めませんでした：{error}",
     loadedOk: "セーブファイルを読み込みました。",
     loadedUnknown: "セーブファイルを読み込みました。注意：不明なアイテム ID {ids} はそのまま保持されています。",
+    negativeFixed: "{field} の値が負（{value}）だったため、最大値 {max} に設定しました。",
     errRange: "{field} は 0 から {max} までの整数で入力してください。",
     savedTo: "{file} に保存しました。",
     saveFallback: "直接保存できませんでした（{error}）。代わりにダウンロードします…",
@@ -1191,6 +1199,7 @@ const UI_TEXT = {
     errRead: "파일을 읽을 수 없습니다: {error}",
     loadedOk: "세이브 파일을 불러왔습니다.",
     loadedUnknown: "세이브 파일을 불러왔습니다. 참고: 알 수 없는 아이템 ID {ids}는 그대로 유지됩니다.",
+    negativeFixed: "{field} 값이 음수({value})여서 최대값 {max}(으)로 설정했습니다.",
     errRange: "{field}은(는) 0부터 {max}까지의 정수여야 합니다.",
     savedTo: "{file}에 저장했습니다.",
     saveFallback: "바로 저장할 수 없습니다({error}). 대신 다운로드합니다…",
@@ -1234,6 +1243,7 @@ const UI_TEXT = {
     errRead: "無法讀取檔案：{error}",
     loadedOk: "存檔已載入。",
     loadedUnknown: "存檔已載入。注意：未知物品 ID {ids} 已原樣保留。",
+    negativeFixed: "{field} 的數值為負（{value}），已設為最大值 {max}。",
     errRange: "{field} 必須是 0 到 {max} 之間的整數。",
     savedTo: "已儲存到 {file}。",
     saveFallback: "無法直接儲存（{error}），改為下載…",
@@ -1301,7 +1311,8 @@ let original = null;     // Uint8Array: current file contents (updated after eac
 let pristine = null;     // Uint8Array: file exactly as first loaded, for the backup button
 let fileName = DEFAULT_NAME;
 let fileHandle = null;   // FileSystemFileHandle when the File System Access API is available
-let loadedValues = null; // values as read from the file, for "changed" markers / revert
+let loadedValues = null; // values as read from the file, for "changed" markers
+let startValues = null;  // values the form starts with (negatives fixed to max), for revert
 let loadedBytes = 0;     // size of the loaded file, for the "Loaded: …" line
 // Messages are kept as [key, params] so they can be shown again after a language switch
 let statusMsg = null;    // { kind, parts }: bottom line (save / revert)
@@ -1676,9 +1687,15 @@ async function loadFile(file, handle = null) {
       return;
     }
     const v = readValues(bytes);
-    if (v.memoria < 0 || v.shards < 0) {
-      fail(["errUnexpected"], ["latestOnly"], ["structureChanged"]);
-      return;
+    // A negative Memoria / Titan Shards count (e.g. after a maxed value overflowed in-game)
+    // is replaced by the maximum; the field then shows as modified until saved.
+    const fixed = { ...v, items: [...v.items] };
+    const notes = [];
+    for (const [key, item] of [["memoria", MEMORIA_ITEM_ID], ["shards", SHARDS_ITEM_ID]]) {
+      if (v[key] < 0) {
+        fixed[key] = INT32_MAX;
+        notes.push(["negativeFixed", { field: { item }, value: v[key], max: INT32_MAX }]);
+      }
     }
     original = bytes;
     pristine = bytes; // never modified: buildOutput() always works on a copy
@@ -1686,13 +1703,14 @@ async function loadFile(file, handle = null) {
     fileName = file.name || DEFAULT_NAME;
     fileHandle = handle;
     loadedValues = v;
-    fillForm(v);
+    startValues = fixed;
+    fillForm(fixed);
     $("editor").disabled = false;
     $("backupBtn").disabled = false;
     renderFileInfo();
     const unknown = v.items.filter((id) => !knownIds.has(id));
-    if (unknown.length) setLoadStatus("warn", ["loadedUnknown", { ids: unknown.join(", ") }]);
-    else setLoadStatus("ok", ["loadedOk"]);
+    const first = unknown.length ? ["loadedUnknown", { ids: unknown.join(", ") }] : ["loadedOk"];
+    setLoadStatus(unknown.length || notes.length ? "warn" : "ok", first, ...notes);
   } catch (e) {
     fail(["errRead", { error: e.message || String(e) }]);
   }
@@ -1767,7 +1785,7 @@ $("saveBtn").addEventListener("click", async () => {
     try {
       const savedAs = await writeWithPicker(out, fileName);
       // Saved values become the new baseline
-      original = out; loadedValues = values; markChanged();
+      original = out; loadedValues = startValues = values; markChanged();
       setStatus("ok", ["savedTo", { file: savedAs }]);
       return;
     } catch (e) {
@@ -1776,11 +1794,11 @@ $("saveBtn").addEventListener("click", async () => {
     }
   }
   download(out, fileName);
-  original = out; loadedValues = values; markChanged();
+  original = out; loadedValues = startValues = values; markChanged();
   setStatus("ok", ["downloaded", { file: fileName, folder: SAVE_FOLDER }]);
 });
 
-$("resetBtn").addEventListener("click", () => { if (loadedValues) { fillForm(loadedValues); setStatus("", ["reverted"]); } });
+$("resetBtn").addEventListener("click", () => { if (startValues) { fillForm(startValues); setStatus("", ["reverted"]); } });
 $("backupBtn").addEventListener("click", () => {
   if (!pristine) return;
   download(pristine, fileName.replace(/\.sav$/i, "") + ".backup.sav");
